@@ -1,0 +1,10 @@
+{
+  "name": "system-design-mastery",
+  "version": "1.0.0",
+  "description": "Interactive System Design learning platform powered by System Design Primer & DDIA, with 5-level explanations (Layman to Staff), technical design patterns, tradeoffs, and GitHub drills.",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node server.mjs"
+  }
+}

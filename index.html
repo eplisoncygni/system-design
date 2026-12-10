@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>System Design Mastery — From Layman to Staff</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">SD</div>
+          <div>
+            <div class="brand-title">System Design</div>
+            <div class="brand-sub">Primer + DDIA · 5-Level Track</div>
+          </div>
+        </div>
+        <button class="icon-btn" id="themeToggle" title="Toggle light/dark theme" aria-label="Toggle theme">
+          <span id="themeIcon">☀</span>
+        </button>
+      </div>
+
+      <div class="progress-card">
+        <div class="progress-row">
+          <span class="progress-label">Overall Mastery (55 Topics)</span>
+          <span class="progress-value" id="overallProgressText">0%</span>
+        </div>
+        <div class="progress-bar">
+          <div class="progress-fill" id="overallProgressFill" style="width: 0%"></div>
+        </div>
+        <div class="progress-meta" id="overallProgressMeta">0 of 9 checkpoints completed</div>
+      </div>
+
+      <div class="sidebar-search-wrap">
+        <input
+          type="search"
+          id="topicSearchInput"
+          class="sidebar-search"
+          placeholder="Filter 55 topics (e.g. Raft, DNS, CDC)..."
+          aria-label="Filter topics"
+        />
+      </div>
+
+      <nav class="curriculum-nav" id="curriculumNav" aria-label="System Design Curriculum"></nav>
+
+      <div class="sidebar-footer">
+        <div class="footer-actions">
+          <button class="footer-btn" id="exportProgressBtn" title="Download progress JSON">Export Progress</button>
+          <button class="footer-btn" id="importProgressBtn" title="Restore progress JSON">Import</button>
+          <input type="file" id="importProgressFile" accept="application/json" hidden />
+        </div>
+        <div class="source-pill">
+          <a href="https://eplisoncygni.github.io/dsa/" target="_blank" rel="noopener noreferrer">Switch to DSA Track ↗</a>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn mobile-only" id="menuToggle" aria-label="Toggle sidebar">☰</button>
+          <div class="breadcrumbs" id="breadcrumbs"></div>
+        </div>
+        <div class="topbar-right">
+          <div class="reading-mode-toggle" role="group" aria-label="Level reading mode">
+            <button class="mode-btn active" id="modeSingleBtn" data-mode="single">Single Level</button>
+            <button class="mode-btn" id="modeAllBtn" data-mode="all">Read All 5 Levels</button>
+          </div>
+        </div>
+      </header>
+
+      <div class="content-container" id="contentContainer">
+        <!-- Rendered dynamically by app.js -->
+      </div>
+    </main>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
