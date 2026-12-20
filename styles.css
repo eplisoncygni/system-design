@@ -1292,6 +1292,53 @@ tr:last-child td {
   }
 }
 
+/* ASD-STE100 Styles */
+.ste-terms-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.ste-term-item {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+
+.ste-term-item strong {
+  display: block;
+  color: var(--accent-text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  margin-bottom: 3px;
+}
+
+.ste-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.ste-pass-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  flex: 1;
+  min-width: 280px;
+}
+
+@media (max-width: 720px) {
+  .ste-pass-bar {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
 .mobile-only {
   display: none;
 }

@@ -579,9 +579,129 @@ async function hedgedGet(key, replicas, hedgeDelayMs = 15) {
           'Enabling Nagle’s algorithm on TCP sockets'
         ],
         correctIndex: 1,
-        explanation: 'Deadline propagation carries the remaining end-to-end time budget across every RPC hop so downstream services abort expired ("zombie") work immediately.'
+          explanation: 'Deadline propagation carries the remaining end-to-end time budget across every RPC hop so downstream services abort expired ("zombie") work immediately.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Latency', definition: 'The time a single request waits before a service starts to process it, or total single-request duration.' },
+        { term: 'Response Time', definition: 'The total time a user waits from sending a request until receiving the complete reply.' },
+        { term: 'Throughput', definition: 'The number of requests or units of data a system completes per second (RPS or QPS).' },
+        { term: 'Percentile (p50, p95, p99)', definition: 'A value below which a given percentage of measured response times fall.' },
+        { term: 'Tail Latency', definition: 'The slowest response times at the top of the distribution, such as p99 and p999.' },
+        { term: 'Queueing Delay', definition: 'The time a request waits in a queue because all workers are busy.' },
+        { term: 'Fan-Out', definition: 'One incoming request that calls multiple backend services or shards in parallel.' },
+        { term: 'Hedged Request', definition: 'A duplicate read sent to a second replica when the first replica responds too slowly.' },
+        { term: 'Deadline Propagation', definition: 'Passing the remaining client timeout budget to every downstream service call.' }
+      ],
+      pass1: {
+        title: 'Latency, Throughput, and Percentiles',
+        summary: 'Latency measures how fast one request finishes. Throughput measures how many requests finish each second.',
+        sections: [
+          {
+            heading: 'Core Difference',
+            text: 'Latency is the speed of one task. Throughput is the total volume of tasks completed per second. A system can have high throughput and still have high latency.'
+          },
+          {
+            heading: 'Why Averages Hide Problems',
+            rules: [
+              'Average latency hides slow outliers. Ninety-nine fast requests and one slow request still show a low average.',
+              'Use p50 (median) to measure normal speed for half of all users.',
+              'Use p99 to measure the slowest 1% of requests. Slow p99 often hurts your most active users.'
+            ]
+          },
+          {
+            heading: 'Five Rough Latency Buckets',
+            steps: [
+              'Local RAM access takes about 100 nanoseconds.',
+              'A same-datacenter network call or Redis read takes about 0.5 to 1 millisecond.',
+              'An indexed SSD database read takes about 1 to 10 milliseconds.',
+              'A heavy SQL join or disk seek takes about 20 to 150 milliseconds.',
+              'A cross-continent network round trip takes about 150 milliseconds.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Queueing Cliffs, Little’s Law, and Tail Amplification',
+        summary: 'High server utilization creates long queues. Parallel fan-out turns rare 1% delays into common user slowness.',
+        sections: [
+          {
+            heading: 'Queueing Delay and Utilization',
+            rules: [
+              'Total response time equals service time plus queueing delay.',
+              'When CPU utilization passes 70% to 80%, queueing delay grows sharply.',
+              'Autoscale stateless servers near 60% to 70% utilization to keep headroom for traffic bursts.'
+            ]
+          },
+          {
+            heading: 'Apply Little’s Law',
+            steps: [
+              'Use the formula L = λ × W.',
+              'Set λ to your request rate per second.',
+              'Set W to your average response time in seconds.',
+              'Calculate L to find the average number of concurrent requests in flight.',
+              'Notice the failure risk: if response time W increases 10x, active connections L increase 10x and fill thread pools.'
+            ]
+          },
+          {
+            heading: 'Tail-Latency Amplification',
+            text: 'A page that calls 20 shards in parallel waits for the slowest shard. If each shard has a 1% chance of a slow response, the chance of at least one slow shard is 1 - (0.99)^20 = 18.2%.'
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Targets and Tradeoff Statements',
+        summary: 'Define clear p99 latency targets early in the interview. Protect p99 by limiting fan-out, batching calls, and setting strict timeouts.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'State explicit non-functional targets, such as p99 read latency under 100 ms at 50,000 RPS.',
+              'Check the critical path for sequential network calls. Replace sequential loops with batched or parallel calls.',
+              'Check the fan-out count. Reduce fan-out or cache precomputed results when N exceeds 10.',
+              'Size worker pools with Little’s Law so slow dependencies do not exhaust threads.',
+              'Add explicit timeouts and fallback behavior for every external dependency.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'Throughput vs Latency: "Batching writes increases throughput, but adds batch-wait latency to each item."',
+              'Consistency vs Latency: "Cross-region synchronous replication adds about 150 ms to every write."',
+              'Percentiles Aggregation: "You cannot average p99 values across servers. You must merge latency histograms."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Tail-Tolerant Architecture at Scale',
+        summary: 'At large scale, eliminate tail stalls with hedged requests, deadline propagation, and adaptive concurrency limits.',
+        sections: [
+          {
+            heading: 'Hedged Request Procedure',
+            steps: [
+              'Confirm the read operation is idempotent.',
+              'Send the primary request to Replica A and start a timer at the p95 latency threshold.',
+              'If Replica A finishes before the timer expires, cancel the timer and return the result.',
+              'If the timer expires, send an identical request to Replica B.',
+              'Return the first reply and cancel the slower request immediately.',
+              'Enforce a global hedge budget of 5% maximum extra traffic to prevent overload.'
+            ]
+          },
+          {
+            heading: 'System-Wide Tail Controls',
+            rules: [
+              'Propagate the remaining client deadline across every RPC hop so downstream services abort expired work.',
+              'Use adaptive concurrency limits (such as CoDel or TCP Vegas algorithms) to shed excess load before queues grow.',
+              'Isolate slow or heavy tenants into separate resource pools (bulkheads) to stop noisy-neighbor jitter.',
+              'Return graceful partial results for non-critical branches when a straggler misses the deadline.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'availability-slas': {

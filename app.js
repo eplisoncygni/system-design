@@ -5,12 +5,21 @@ const TOPICS = ALL_TOPICS;
 
 const STORAGE_KEY = 'sd_mastery_state_v1';
 
+const STE100_PASSES = [
+  { id: 'pass1', label: 'Pass 1', subtitle: 'Layman + Intern', color: '#10b981', bg: 'rgba(16, 185, 129, 0.12)' },
+  { id: 'pass2', label: 'Pass 2', subtitle: 'Junior + Senior', color: '#818cf8', bg: 'rgba(129, 140, 248, 0.12)' },
+  { id: 'pass3', label: 'Pass 3', subtitle: 'Interview Application', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.12)' },
+  { id: 'pass4', label: 'Pass 4', subtitle: 'Staff Polish', color: '#f43f5e', bg: 'rgba(244, 63, 94, 0.12)' }
+];
+
 function loadState() {
   const defaults = {
     theme: 'dark',
     topicId: 'caching',
     activeTab: 'levels',
     activeLevel: 'layman',
+    activeStePass: 'pass1',
+    steReadAll: false,
     readingMode: 'single', // 'single' | 'all'
     simPatternId: 'cache-aside',
     completed: {}, // e.g. { 'caching:level:layman': true, 'caching:drill:drill-1': true }
@@ -821,6 +830,134 @@ function renderQuizAnkiTab(topic) {
   return `${ankiSectionHtml}${quizSectionHtml}`;
 }
 
+function renderSte100Tab(topic) {
+  const ste = topic.ste100;
+  if (!ste) {
+    return `
+      <div class="planned-card">
+        <span class="pill" style="margin-bottom: 12px;">ASD-STE100 · On-Demand</span>
+        <h2>No ASD-STE100 Version Yet for ${escapeHtml(topic.title)}</h2>
+        <p>
+          ASD-STE100 (Simplified Technical English) versions are generated on demand with 4 distinct passes (Pass 1: Layman+Intern, Pass 2: Junior+Senior, Pass 3: Interview Application, Pass 4: Staff Polish).
+        </p>
+        <p style="font-size: 13px; color: var(--accent-text); font-family: var(--font-mono);">
+          Ask Antigravity: "Create an ASD-STE100 version of ${escapeHtml(topic.title)}"
+        </p>
+      </div>
+    `;
+  }
+
+  const passesToRender = state.steReadAll
+    ? STE100_PASSES
+    : STE100_PASSES.filter((p) => p.id === state.activeStePass);
+
+  const termsHtml =
+    Array.isArray(ste.definedTerms) && ste.definedTerms.length > 0
+      ? `
+        <section class="pattern-card" style="margin-bottom: 18px;">
+          <div class="pattern-tag">ASD-STE100 Technical Names (Defined Vocabulary)</div>
+          <div class="ste-terms-grid">
+            ${ste.definedTerms
+              .map(
+                (t) => `
+                  <div class="ste-term-item">
+                    <strong>${escapeHtml(t.term)}</strong>
+                    <span>${escapeHtml(t.definition)}</span>
+                  </div>
+                `
+              )
+              .join('')}
+          </div>
+        </section>
+      `
+      : '';
+
+  const controlsHtml = `
+    <div class="ste-controls-row">
+      <div class="ste-pass-bar" role="tablist" aria-label="ASD-STE100 Study Passes">
+        ${STE100_PASSES.map((p) => {
+          const isActive = !state.steReadAll && p.id === state.activeStePass;
+          return `
+            <button
+              class="level-pill ${isActive ? 'active' : ''}"
+              style="--level-color: ${p.color}; --level-bg: ${p.bg};"
+              data-select-ste-pass="${p.id}"
+            >
+              <div class="level-pill-top">
+                <span>${escapeHtml(p.label)}</span>
+                <span class="level-dot"></span>
+              </div>
+              <div class="level-pill-sub">${escapeHtml(p.subtitle)}</div>
+            </button>
+          `;
+        }).join('')}
+      </div>
+      <button class="btn-secondary" data-toggle-ste-all="true">
+        ${state.steReadAll ? 'Single Pass View' : 'Read All 4 Passes'}
+      </button>
+    </div>
+  `;
+
+  const cardsHtml = passesToRender
+    .map((p) => {
+      const data = ste[p.id];
+      if (!data) return '';
+      return `
+        <article
+          class="level-card"
+          style="--level-color: ${p.color}; --level-bg: ${p.bg};"
+        >
+          <div class="level-card-header">
+            <div>
+              <div class="level-badge">${escapeHtml(p.label)} · ${escapeHtml(p.subtitle)} · STE-100</div>
+              <h2>${escapeHtml(data.title)}</h2>
+            </div>
+          </div>
+
+          <div class="analogy-box">
+            <strong>Summary:</strong> ${escapeHtml(data.summary)}
+          </div>
+
+          ${(data.sections || [])
+            .map(
+              (sec) => `
+                <div class="section-block">
+                  <h3>${escapeHtml(sec.heading)}</h3>
+                  ${sec.text ? `<p>${escapeHtml(sec.text)}</p>` : ''}
+                  ${
+                    sec.steps
+                      ? `<ol class="bullet-list">${sec.steps
+                          .map((s) => `<li>${escapeHtml(s)}</li>`)
+                          .join('')}</ol>`
+                      : ''
+                  }
+                  ${
+                    sec.rules
+                      ? `<ul class="bullet-list">${sec.rules
+                          .map((r) => `<li>${escapeHtml(r)}</li>`)
+                          .join('')}</ul>`
+                      : ''
+                  }
+                </div>
+              `
+            )
+            .join('')}
+        </article>
+      `;
+    })
+    .join('');
+
+  return `
+    <div class="callout callout-tip" style="margin-bottom: 16px;">
+      <div class="callout-title">ASD-STE100 Mode (Simplified Technical English)</div>
+      <div>Short sentences. Active voice. One idea per sentence. One meaning per word.</div>
+    </div>
+    ${termsHtml}
+    ${controlsHtml}
+    ${cardsHtml}
+  `;
+}
+
 function renderTopicContent() {
   const container = document.getElementById('contentContainer');
   if (!container) return;
@@ -854,8 +991,10 @@ function renderTopicContent() {
   else if (state.activeTab === 'tradeoffs') tabBody = renderTradeoffsTab(topic);
   else if (state.activeTab === 'drills') tabBody = renderDrillsTab(topic);
   else if (state.activeTab === 'quiz') tabBody = renderQuizAnkiTab(topic);
+  else if (state.activeTab === 'ste100') tabBody = renderSte100Tab(topic);
 
   const dueCount = (topic.ankiDeck || []).filter((c) => isCardDue(topic.id, c.id)).length;
+  const hasSte100 = Boolean(topic.ste100);
 
   container.innerHTML = `
     <section class="topic-hero">
@@ -896,6 +1035,9 @@ function renderTopicContent() {
       <button class="tab-btn ${state.activeTab === 'quiz' ? 'active' : ''}" data-tab="quiz">
         5. Quiz & Anki Deck ${dueCount > 0 ? `<span class="tab-due-badge">${dueCount}</span>` : ''}
       </button>
+      <button class="tab-btn ${state.activeTab === 'ste100' ? 'active' : ''}" data-tab="ste100">
+        6. ASD-STE100 ${hasSte100 ? '<span class="tab-due-badge" style="background:rgba(16,185,129,0.22);color:#34d399;">4P</span>' : ''}
+      </button>
     </div>
 
     ${tabBody}
@@ -919,6 +1061,21 @@ function bindContentEvents() {
       saveState();
       renderTopicContent();
     });
+  });
+
+  document.querySelectorAll('[data-select-ste-pass]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.activeStePass = btn.dataset.selectStePass;
+      state.steReadAll = false;
+      saveState();
+      renderTopicContent();
+    });
+  });
+
+  document.querySelector('[data-toggle-ste-all]')?.addEventListener('click', () => {
+    state.steReadAll = !state.steReadAll;
+    saveState();
+    renderTopicContent();
   });
 
   document.querySelectorAll('[data-sim-pattern]').forEach((btn) => {

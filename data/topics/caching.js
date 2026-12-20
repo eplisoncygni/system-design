@@ -700,5 +700,131 @@ async function getWithSingleflight(key, fetchFromDB) {
       correctIndex: 2,
       explanation: 'Because the page waits for the slowest of 20 calls, P(at least 1 slow) = 1 - (0.99)^20 ≈ 18.2%. This is tail-latency amplification, mitigated via batching (MGET), hedged requests, or reducing fan-out.'
     }
-  ]
+  ],
+
+  ste100: {
+    definedTerms: [
+      { term: 'Cache', definition: 'Fast temporary memory that stores copies of frequently used data.' },
+      { term: 'Database', definition: 'Permanent storage that holds the primary copy of all data.' },
+      { term: 'TTL (Time To Live)', definition: 'A timer that deletes a stored key after a set number of seconds.' },
+      { term: 'Eviction', definition: 'The automatic removal of stored keys when cache memory becomes full.' },
+      { term: 'Shard', definition: 'One server that stores a subset of all cache keys.' },
+      { term: 'CDC (Change Data Capture)', definition: 'A system that reads database commit logs and sends each change as an event.' }
+    ],
+    pass1: {
+      title: 'Core Function of a Cache',
+      summary: 'A cache stores frequent answers in fast memory. It reduces read time and lowers database load.',
+      sections: [
+        {
+          heading: 'Why You Use a Cache',
+          text: 'Most users request the same small set of items. The database reads from disk and takes milliseconds. The cache reads from RAM and responds in microseconds.'
+        },
+        {
+          heading: 'Basic Read Procedure',
+          steps: [
+            'The application receives a read request for a key.',
+            'The application checks the cache first.',
+            'If the key exists (cache hit), the cache returns the value immediately.',
+            'If the key does not exist (cache miss), the application reads the database.',
+            'The application stores the result in the cache with a TTL.',
+            'The application returns the result to the user.'
+          ]
+        },
+        {
+          heading: 'Core Limits',
+          rules: [
+            'RAM has less capacity than disk storage. The cache cannot hold all data.',
+            'A cached copy becomes stale when the database changes.',
+            'Set a finite TTL on every cached key to limit staleness.'
+          ]
+        }
+      ]
+    },
+    pass2: {
+      title: 'Production Patterns and Failure Control',
+      summary: 'Select the write pattern that matches your workload. Add controls to prevent database overload during cache failures.',
+      sections: [
+        {
+          heading: 'Write Strategy Selection',
+          rules: [
+            'Use Cache-Aside for general read-heavy services. Load keys only on a read miss.',
+            'Use Write-Through when reads must see the latest write immediately. Accept higher write latency.',
+            'Use Write-Back for high-volume counters. Accept the risk of data loss if a cache server fails.',
+            'Use Write-Around for write-once data such as logs. Do not fill cache memory with unread data.'
+          ]
+        },
+        {
+          heading: 'Safe Invalidation Procedure',
+          steps: [
+            'Write the new value to the database first.',
+            'Wait for the database commit to succeed.',
+            'Delete the old key from the cache. Do not overwrite the key directly.',
+            'For strict commit order, use CDC to read the database log and delete stale keys.'
+          ]
+        },
+        {
+          heading: 'Four Failure Modes and Fixes',
+          rules: [
+            'Cache Stampede: One popular key expires and many requests hit the database. Use a singleflight lock so one request refreshes the key.',
+            'Cache Avalanche: Many keys expire at the same second. Add random jitter to every TTL.',
+            'Cache Penetration: Requests ask for keys that do not exist. Use a Bloom Filter or cache a short-TTL null value.',
+            'Hot Key: One key overloads a single shard. Add a small local cache on each application server.'
+          ]
+        }
+      ]
+    },
+    pass3: {
+      title: 'Interview Design and Sizing Procedure',
+      summary: 'Follow a fixed sequence in an interview. Justify the cache with numbers, state the invalidation plan, and identify one failure mode.',
+      sections: [
+        {
+          heading: 'Whiteboard Checklist',
+          steps: [
+            'Confirm the read-to-write ratio. Add a cache when reads exceed writes by 10:1 or more.',
+            'Calculate working-set RAM: multiply the top 20% of active keys by average item size.',
+            'Multiply the raw RAM estimate by 2 for memory overhead and growth headroom.',
+            'State the eviction policy explicitly. Use allkeys-lru or allkeys-lfu for pure caches.',
+            'Explain how a write invalidates the cache (delete after commit, or CDC).'
+          ]
+        },
+        {
+          heading: 'Clear Tradeoff Statements',
+          rules: [
+            'State the freshness window: "Users can see stale profile data for up to 5 minutes."',
+            'State the consistency boundary: "Do not use Cache-Aside for payment balances or stock counts."',
+            'State the scaling plan: "Use Consistent Hashing with virtual nodes to shard across Redis servers."'
+          ]
+        }
+      ]
+    },
+    pass4: {
+      title: 'Large-Scale Topology and Cost Control',
+      summary: 'At large scale, treat the cache as a critical availability tier. Control tail latency, cross-region drift, and RAM cost.',
+      sections: [
+        {
+          heading: 'Multi-Region and Failure Isolation',
+          rules: [
+            'Use Lease tokens (Facebook Memcache model) to block stale cache writes and throttle concurrent misses.',
+            'Route misses from a failed shard to a small Gutter pool. Do not rehash all traffic onto the database.',
+            'In secondary regions, invalidate the local cache only after the local database replica applies the write.'
+          ]
+        },
+        {
+          heading: 'Tail Latency and Hardware Economics',
+          rules: [
+            'Parallel calls to 20 shards amplify tail latency: 1 - (0.99)^20 = 18.2% slow requests.',
+            'Use batched MGET calls and connection pools to reduce network round-trips.',
+            'Use tiered DRAM + NVMe caches (such as CacheLib) when working-set RAM cost becomes too high.'
+          ]
+        },
+        {
+          heading: 'When Not to Add a Cache',
+          rules: [
+            'Do not add a cache to hide a missing database index or an N+1 query bug.',
+            'Always verify if the primary database can survive a full cold-cache restart at peak traffic.'
+          ]
+        }
+      ]
+    }
+  }
 };
