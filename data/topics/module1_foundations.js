@@ -1256,7 +1256,126 @@ async function hedgedGet(key, replicas, hedgeDelayMs = 15) {
         correctIndex: 1,
         explanation: 'To survive losing 1 region without autoscaling, 2 regions must each run at <=50% load (100% overhead), whereas 3 regions can each run at <=66% load (only 50% overhead).'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Availability', definition: 'The percentage of time a service stays online and responds to requests.' },
+        { term: 'Reliability', definition: 'The ability of a system to return correct results even when hardware or software faults occur.' },
+        { term: 'SPOF (Single Point of Failure)', definition: 'One component whose failure stops the entire system.' },
+        { term: 'SLI (Service Level Indicator)', definition: 'A measured metric of service health, such as percentage of successful requests.' },
+        { term: 'SLO (Service Level Objective)', definition: 'An internal target for an SLI over a set time window.' },
+        { term: 'SLA (Service Level Agreement)', definition: 'A legal contract with customers that defines uptime targets and refund penalties.' },
+        { term: 'Error Budget', definition: 'The maximum allowed amount of downtime or failed requests within an SLO window.' },
+        { term: 'RTO (Recovery Time Objective)', definition: 'The maximum allowed time to restore a service after an outage.' },
+        { term: 'RPO (Recovery Point Objective)', definition: 'The maximum allowed amount of data loss measured in time.' },
+        { term: 'Static Stability', definition: 'Pre-provisioning enough extra capacity so a system survives a zone or region outage without launching new servers.' }
+      ],
+      pass1: {
+        title: 'Availability, Reliability, and The Nines',
+        summary: 'Availability measures uptime. Reliability measures correctness. Remove single points of failure to keep your system online.',
+        sections: [
+          {
+            heading: 'Availability vs Reliability',
+            text: 'A service is available when it responds to requests. A service is reliable when it returns accurate results without losing data. A broken service that returns empty pages can look available, yet it is not reliable.'
+          },
+          {
+            heading: 'The Nines of Downtime (Per Year)',
+            steps: [
+              '99% (two nines) allows 3.65 days of downtime per year.',
+              '99.9% (three nines) allows 8.76 hours of downtime per year.',
+              '99.99% (four nines) allows 52.6 minutes of downtime per year.',
+              '99.999% (five nines) allows 5.26 minutes of downtime per year.'
+            ]
+          },
+          {
+            heading: 'SLI, SLO, and SLA',
+            rules: [
+              'SLI is the number you measure (for example, 99.96% successful requests).',
+              'SLO is your internal team goal (for example, 99.95% over 30 days).',
+              'SLA is the external customer contract (for example, 99.9% with credit refunds). Always keep your internal SLO stricter than your external SLA.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Series vs Parallel Math, Failover, and Error Budgets',
+        summary: 'Chaining services in series lowers total availability. Running redundant copies in parallel raises availability.',
+        sections: [
+          {
+            heading: 'Composite Availability Rules',
+            rules: [
+              'Series (every service must succeed): multiply their availabilities (A1 × A2). Two 99.9% services in series give 99.8%.',
+              'Parallel (any backup can take over): use 1 - (1 - A1) × (1 - A2). Two independent 99% servers in parallel give 99.99%.',
+              'Parallel math holds only when failures are independent. Shared databases or shared code pushes break independence.'
+            ]
+          },
+          {
+            heading: 'Failover Modes and Recovery Targets',
+            rules: [
+              'Active-Passive: One primary handles traffic while a standby waits. Failover takes seconds to minutes (higher RTO).',
+              'Active-Active: Multiple nodes or regions serve traffic at the same time. Failover is near-instant, but data sync is harder.',
+              'Set RPO = 0 only when zero data loss is mandatory. Synchronous replication adds write latency.'
+            ]
+          },
+          {
+            heading: 'Error Budget Procedure',
+            steps: [
+              'Calculate the monthly error budget from your SLO (for 99.9%, the budget is 0.1% failed requests).',
+              'Track how fast releases consume the budget.',
+              'When the budget remains positive, ship new features normally.',
+              'When the budget hits zero, freeze feature launches and fix reliability first.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and SPOF Audit Procedure',
+        summary: 'Identify every single point of failure on your diagram. Match your availability target to business value instead of guessing five nines.',
+        sections: [
+          {
+            heading: 'Whiteboard SPOF Checklist',
+            steps: [
+              'Ask the interviewer what availability target the product needs (typically 99.9% or 99.99%).',
+              'Place at least two stateless application servers across separate Availability Zones behind a redundant load balancer.',
+              'Add a database standby replica with automated failover so one machine crash does not stop writes.',
+              'Decouple non-critical downstream services with queues or circuit breakers so they do not lower critical-path availability.',
+              'Define clear RTO and RPO targets for database recovery.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'Cost vs Nines: "Each extra nine multiplies infrastructure cost and slows release speed. Use 99.99% only on revenue-critical paths."',
+              'Consistency vs Availability: "Active-Active multi-region improves uptime, but introduces cross-region write conflicts."',
+              'SLO vs SLA: "Set internal SLOs tighter than external SLAs so alerts fire before you owe customer credits."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Static Stability, Cellular Architecture, and GameDays',
+        summary: 'At five-nines scale, human operators are too slow to respond. Design systems that survive full region loss automatically.',
+        sections: [
+          {
+            heading: 'Static Stability Economics',
+            rules: [
+              'Do not depend on cloud Auto Scaling during a region outage. Control planes often fail during large incidents.',
+              'With 2 active regions, run each region at 50% maximum load (100% extra capacity overhead).',
+              'With 3 active regions (N+1), run each region at 66% maximum load (only 50% extra capacity overhead).'
+            ]
+          },
+          {
+            heading: 'Blast-Radius Isolation',
+            steps: [
+              'Partition users into independent cells so a bad rollout or overload affects only one cell.',
+              'Deploy code changes one cell at a time with automated canary rollback.',
+              'Run regular GameDay drills to evacuate a live region and verify failover actually works.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'scaling-strategies': {

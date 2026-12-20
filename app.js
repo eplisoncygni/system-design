@@ -25,6 +25,7 @@ function loadState() {
     completed: {}, // e.g. { 'caching:level:layman': true, 'caching:drill:drill-1': true }
     anki: {}, // e.g. { 'caching:anki-1': { reps, intervalDays, dueAt } }
     ankiFilter: 'due', // 'due' | 'all'
+    passFilter: 'all', // 'all' | 'pass1' | 'pass2' | 'pass4'
     ankiCardIndex: 0,
     ankiFlipped: false,
     quizAnswers: {} // e.g. { 'caching:q1': 1 }
@@ -639,9 +640,20 @@ function rateAnkiCard(topicId, cardId, rating) {
   saveState();
 }
 
+function matchesPassFilter(levelStr = '') {
+  if (state.passFilter === 'all') return true;
+  const lvl = String(levelStr).toLowerCase();
+  if (state.passFilter === 'pass1') return lvl === 'layman' || lvl === 'intern';
+  if (state.passFilter === 'pass2') return lvl === 'junior' || lvl === 'senior';
+  if (state.passFilter === 'pass4') return lvl === 'staff';
+  return true;
+}
+
 function renderQuizAnkiTab(topic) {
-  const deck = topic.ankiDeck || [];
-  const quiz = topic.quiz || [];
+  const fullDeck = topic.ankiDeck || [];
+  const fullQuiz = topic.quiz || [];
+  const deck = fullDeck.filter((c) => matchesPassFilter(c.level));
+  const quiz = fullQuiz.filter((q) => matchesPassFilter(q.level));
   const now = Date.now();
 
   const dueCards = deck.filter((c) => isCardDue(topic.id, c.id));
@@ -658,6 +670,18 @@ function renderQuizAnkiTab(topic) {
   const correctCount = quiz.filter(
     (q) => state.quizAnswers[`${topic.id}:${q.id}`] === q.correctIndex
   ).length;
+
+  const passFilterBarHtml = `
+    <div class="anki-toolbar" style="margin-bottom: 18px; padding: 12px 14px; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius);">
+      <div style="font-size: 12.5px; font-weight: 700; color: var(--text-muted);">Filter by Study Pass:</div>
+      <div class="sim-controls" style="margin-bottom: 0;">
+        <button class="sim-btn ${state.passFilter === 'all' ? 'active' : ''}" data-pass-filter="all">All Levels</button>
+        <button class="sim-btn ${state.passFilter === 'pass1' ? 'active' : ''}" data-pass-filter="pass1">Pass 1 (Layman/Intern)</button>
+        <button class="sim-btn ${state.passFilter === 'pass2' ? 'active' : ''}" data-pass-filter="pass2">Pass 2 (Junior/Senior)</button>
+        <button class="sim-btn ${state.passFilter === 'pass4' ? 'active' : ''}" data-pass-filter="pass4">Pass 4 (Staff)</button>
+      </div>
+    </div>
+  `;
 
   const ankiSectionHtml = `
     <section class="pattern-card" style="margin-bottom: 22px;">
@@ -827,7 +851,7 @@ function renderQuizAnkiTab(topic) {
     </section>
   `;
 
-  return `${ankiSectionHtml}${quizSectionHtml}`;
+  return `${passFilterBarHtml}${ankiSectionHtml}${quizSectionHtml}`;
 }
 
 function renderSte100Tab(topic) {
@@ -1107,7 +1131,17 @@ function bindContentEvents() {
     });
   });
 
-  // Anki controls
+  // Anki & Pass Filter controls
+  document.querySelectorAll('[data-pass-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.passFilter = btn.dataset.passFilter;
+      state.ankiCardIndex = 0;
+      state.ankiFlipped = false;
+      saveState();
+      renderTopicContent();
+    });
+  });
+
   document.querySelectorAll('[data-anki-filter]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.ankiFilter = btn.dataset.ankiFilter;
