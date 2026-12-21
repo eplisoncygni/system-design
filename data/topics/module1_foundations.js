@@ -1924,7 +1924,118 @@ async function saveAvatar(userId, buffer) {
         correctIndex: 1,
         explanation: 'Disaggregating compute from shared distributed storage gives databases near-stateless compute elasticity without slow multi-hour data rebalancing.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Vertical Scaling (Scale Up)', definition: 'Adding more CPU, RAM, or faster storage to one existing server.' },
+        { term: 'Horizontal Scaling (Scale Out)', definition: 'Adding more separate servers to share the workload.' },
+        { term: 'Stateless Server', definition: 'A server that stores no user session or file data on its local disk or RAM between requests.' },
+        { term: 'Stateful Server', definition: 'A server that keeps client state in local memory or on local disk.' },
+        { term: 'Sticky Session', definition: 'A load balancer rule that always sends one user to the same backend server.' },
+        { term: 'Connection Pooler', definition: 'A proxy (such as PgBouncer) that multiplexes many application connections onto fewer database connections.' },
+        { term: 'AKF Scale Cube', definition: 'A model that separates scaling into X-axis cloning, Y-axis service splitting, and Z-axis data sharding.' },
+        { term: 'Amdahl’s Law', definition: 'A formula showing that the serial portion of a task limits maximum parallel speedup.' }
+      ],
+      pass1: {
+        title: 'Vertical Scaling, Horizontal Scaling, and Statelessness',
+        summary: 'Scale up by buying a bigger machine. Scale out by adding more machines. Keep application servers stateless so any server can handle any request.',
+        sections: [
+          {
+            heading: 'Vertical vs Horizontal Scaling',
+            rules: [
+              'Vertical scaling upgrades one machine with more CPU or RAM. It requires no code changes, but it hits a hard hardware limit and remains a single point of failure.',
+              'Horizontal scaling runs many identical machines behind a load balancer. It removes single points of failure and scales far beyond one machine.'
+            ]
+          },
+          {
+            heading: 'How to Make a Server Stateless',
+            steps: [
+              'Move user login sessions out of local server RAM into a shared Redis cache or signed JWT.',
+              'Move uploaded images and files off local server disk into shared object storage (such as S3).',
+              'Move local scheduled jobs into a dedicated background worker queue.',
+              'Verify that any server can crash or restart without losing user data.'
+            ]
+          },
+          {
+            heading: 'Why Sticky Sessions Hurt Scaling',
+            text: 'Sticky sessions pin a user to one server. If that server crashes, the user loses their session. Sticky sessions also create uneven load across servers.'
+          }
+        ]
+      },
+      pass2: {
+        title: 'AKF Scale Cube, Autoscaling Signals, and Bottlenecks',
+        summary: 'Horizontal scaling moves bottlenecks downstream to the database. Scale along the right axis and protect shared databases from connection floods.',
+        sections: [
+          {
+            heading: 'The Three Axes of the AKF Scale Cube',
+            rules: [
+              'X-Axis (Cloning): Run identical stateless copies behind a load balancer. Use this first because it is the simplest.',
+              'Y-Axis (Functional Split): Split a monolith into separate services by domain (such as Users, Catalog, Checkout) so teams scale independently.',
+              'Z-Axis (Data Partitioning): Split data by user ID or tenant across shards when one database can no longer hold all writes or storage.'
+            ]
+          },
+          {
+            heading: 'Protect Databases During Autoscaling',
+            steps: [
+              'Scale stateless compute pods on leading indicators such as CPU (60%–70%), queue depth, or request latency.',
+              'Calculate maximum database connections: pod count multiplied by pool size per pod.',
+              'Place a connection pooler (such as PgBouncer or RDS Proxy) in front of PostgreSQL.',
+              'Set a hard maximum pod limit so sudden traffic spikes cannot exhaust database connections.'
+            ]
+          },
+          {
+            heading: 'Amdahl’s Law Constraint',
+            text: 'Adding more servers speeds up only the parallel part of a request. If 10% of every request waits on a single global lock, maximum speedup stops at 10x regardless of server count.'
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Scaling Playbook',
+        summary: 'Start simple, prove when one node is not enough, and separate stateless compute scaling from stateful storage scaling.',
+        sections: [
+          {
+            heading: 'Whiteboard Scaling Sequence',
+            steps: [
+              'Start with stateless application servers behind a load balancer (X-axis cloning).',
+              'Store sessions in Redis and media files in S3 so compute pods remain disposable.',
+              'Explain what breaks first as traffic grows 10x: usually database read IOPS, write IOPS, or connection limits.',
+              'Add caching and read replicas for read-heavy growth. Add sharding (Z-axis) only when write throughput or storage exceeds one primary.',
+              'Use vertical scaling intentionally for the primary database first before paying the complexity cost of sharding.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'Vertical vs Horizontal: "Vertical scaling buys time quickly with zero code changes, while horizontal scaling provides high availability and elastic growth."',
+              'Stateless vs Local Cache: "Keep compute stateless for sessions and files, but allow tiny short-TTL read caches for hot keys."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Universal Scalability Law and Disaggregated Storage',
+        summary: 'At large scale, cross-node coordination can make throughput drop as you add servers. Decouple compute from storage for fast elasticity.',
+        sections: [
+          {
+            heading: 'Retrograde Scaling (Universal Scalability Law)',
+            rules: [
+              'Cross-node locks, cache invalidation chatter, and distributed transactions add coordination overhead.',
+              'Beyond a threshold, adding more servers reduces total throughput instead of increasing it.',
+              'Eliminate shared mutable state by partitioning data cleanly into independent shards or cells.'
+            ]
+          },
+          {
+            heading: 'Compute-Storage Disaggregation',
+            rules: [
+              'Modern cloud databases (such as AWS Aurora and Snowflake) separate stateless query compute from shared distributed storage.',
+              'Disaggregation lets you add read or query compute nodes in seconds without copying terabytes of disk data.',
+              'Use vertical scaling on single-node stateful engines until sharding ROI clearly exceeds operational cost.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'back-of-envelope': {
