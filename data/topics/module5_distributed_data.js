@@ -566,7 +566,132 @@ async function quorumRead(key, replicas, R) {
         correctIndex: 1,
         explanation: 'Two active leaders accepting divergent writes is Split-Brain. Consensus protocols (Raft/Paxos) ensure at most one leader per monotonic term/epoch, and storage/fencing rejects stale-term writes.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Replica', definition: 'A server that stores a copy of the database data.' },
+        { term: 'Leader', definition: 'The replica that accepts write requests and sends changes to followers.' },
+        { term: 'Follower', definition: 'A replica that copies changes from the leader and serves read requests.' },
+        { term: 'Replication Lag', definition: 'The time delay between a write on the leader and its copy on a follower.' },
+        { term: 'Quorum', definition: 'The minimum number of replicas that must confirm an operation before it succeeds.' },
+        { term: 'Failover', definition: 'The process that promotes a follower to leader when the current leader fails.' },
+        { term: 'Split-Brain', definition: 'A failure state where two nodes act as leader at the same time.' }
+      ],
+      pass1: {
+        title: 'Core Function of Database Replication',
+        summary: 'Replication keeps copies of data on multiple servers. It increases read capacity and protects against server failure.',
+        sections: [
+          {
+            heading: 'Why You Use Replication',
+            text: 'One database server is a single point of failure. Replication copies data to other servers. The system stays online when one server crashes.'
+          },
+          {
+            heading: 'Single-Leader Write Procedure',
+            steps: [
+              'The client sends a write request to the leader.',
+              'The leader writes the change to its local storage and commit log.',
+              'The leader sends the log entry to each follower.',
+              'Each follower applies the log entry in the same order.',
+              'Clients send read requests to the leader or to any follower.'
+            ]
+          },
+          {
+            heading: 'Core Limits',
+            rules: [
+              'Asynchronous replication gives low write latency, but followers can lag behind the leader.',
+              'Synchronous replication prevents data loss, but one slow follower blocks every write.',
+              'A follower can return stale data until it applies the latest log entries.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Replication Topologies and Failure Modes',
+        summary: 'Choose a replication topology that matches your write pattern. Add controls to handle lag, failover, and concurrent writes.',
+        sections: [
+          {
+            heading: 'Topology Selection',
+            rules: [
+              'Use Single-Leader replication for most applications. It avoids write conflicts and keeps data order simple.',
+              'Use Multi-Leader replication for multi-region writes or offline clients. You must build conflict resolution logic.',
+              'Use Leaderless replication (Quorum) for high write availability. Set W + R > N to read recent writes.'
+            ]
+          },
+          {
+            heading: 'Safe Failover Procedure',
+            steps: [
+              'Detect leader failure with a health check timeout.',
+              'Choose the follower with the most recent log position.',
+              'Promote that follower to leader through a consensus service.',
+              'Fence the old leader so it cannot accept new writes.',
+              'Route client write traffic to the new leader.'
+            ]
+          },
+          {
+            heading: 'Replication Lag Fixes',
+            rules: [
+              'Read-Your-Writes: Route a user to the leader for their own recent edits.',
+              'Monotonic Reads: Pin each user session to the same follower so time does not move backward.',
+              'Anti-Entropy: Use Read Repair and Merkle Trees to fix diverged copies in leaderless clusters.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Replication Sizing',
+        summary: 'State the replication topology, sync mode, and lag handling early in the design. Explain how failover avoids split-brain.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Start with Single-Leader replication and two followers in separate availability zones.',
+              'Choose Semi-Synchronous mode (one sync follower, one async follower) for zero data loss.',
+              'Calculate read QPS and add read replicas when one server exceeds CPU limits.',
+              'State how the application handles replication lag for user-facing writes.',
+              'Explain automated failover with a consensus service to prevent split-brain.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the durability guarantee: "Semi-sync replication loses zero committed writes on a single-node crash."',
+              'State the freshness tradeoff: "Followers serve timeline reads with up to 200 milliseconds of lag."',
+              'State why you avoid Multi-Leader: "Multi-Leader adds write conflict bugs unless you need local multi-region writes."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Multi-Region Replication and Tail Latency',
+        summary: 'At large scale, cross-region speed of light limits synchronous replication. Control quorum tail latency and protect against split-brain.',
+        sections: [
+          {
+            heading: 'Quorum Math and Sloppy Quorums',
+            rules: [
+              'Strict quorums (W + R > N) do not guarantee linearizability during concurrent writes or node restarts.',
+              'Sloppy quorums and Hinted Handoff keep writes available during outages, but reads can miss recent writes.',
+              'Use consensus-backed replication (Raft or Paxos) when you need strict leader election and safe failover.'
+            ]
+          },
+          {
+            heading: 'Cost and Latency Controls',
+            rules: [
+              'Cross-region synchronous replication adds 50 to 150 milliseconds to every write.',
+              'Use logical replication or CDC for cross-region analytics instead of synchronous database replicas.',
+              'Monitor replication lag in seconds and bytes; stop routing reads to any follower that exceeds the lag threshold.'
+            ]
+          },
+          {
+            heading: 'When Not to Add More Replicas',
+            rules: [
+              'Do not add read replicas to fix a write bottleneck; every follower still applies every write.',
+              'Do not use Multi-Leader replication for unique constraints such as usernames or account balances.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'partitioning-sharding': {
@@ -1115,7 +1240,133 @@ function getWriteShardKey(entityId) {
         correctIndex: 1,
         explanation: 'Without reverse replication, any writes accepted by the new shards after cutover would be lost if you had to roll back to the old shard.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Shard', definition: 'An independent database server that stores one subset of the total dataset.' },
+        { term: 'Shard Key', definition: 'The column or attribute that decides which shard stores a record.' },
+        { term: 'Consistent Hashing', definition: 'A hash ring method that moves minimal keys when you add or remove shards.' },
+        { term: 'Virtual Node', definition: 'Multiple positions on a hash ring assigned to one physical shard to balance load.' },
+        { term: 'Hot Spot', definition: 'One shard that receives far more traffic than other shards.' },
+        { term: 'Rebalancing', definition: 'The process of moving data between shards to balance storage or traffic.' },
+        { term: 'Scatter-Gather', definition: 'A query pattern that sends one request to every shard and merges the results.' }
+      ],
+      pass1: {
+        title: 'Core Function of Sharding',
+        summary: 'Sharding splits one large database across multiple servers. Each server holds a slice of the data and handles a slice of the writes.',
+        sections: [
+          {
+            heading: 'Why You Use Sharding',
+            text: 'One server has fixed disk, RAM, and write limits. Sharding divides rows across many servers. Total write throughput and storage grow with each new shard.'
+          },
+          {
+            heading: 'Basic Sharded Request Procedure',
+            steps: [
+              'The application receives a request with a Shard Key.',
+              'The router calculates the target shard from the Shard Key.',
+              'The router sends the query only to that target shard.',
+              'The target shard executes the query on its local data.',
+              'The router returns the result to the client.'
+            ]
+          },
+          {
+            heading: 'Core Limits',
+            rules: [
+              'A query without the Shard Key must scan every shard.',
+              'Cross-shard joins and transactions are slow and complex.',
+              'A poor Shard Key creates a Hot Spot on one server.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Partitioning Strategies and Rebalancing',
+        summary: 'Select a partitioning strategy that avoids hot spots and supports your primary queries. Plan rebalancing before disks fill up.',
+        sections: [
+          {
+            heading: 'Partitioning Method Selection',
+            rules: [
+              'Use Hash Partitioning with Consistent Hashing to spread keys evenly across shards.',
+              'Use Key-Range Partitioning when queries frequently scan sorted ranges of keys.',
+              'Use Directory-Based Sharding when you need custom placement for large tenants.',
+              'Add Virtual Nodes to a hash ring so each physical shard owns an equal share of keys.'
+            ]
+          },
+          {
+            heading: 'Zero-Downtime Resharding Procedure',
+            steps: [
+              'Provision the new target shards alongside the existing shards.',
+              'Copy historical data from the old shard to the new shards.',
+              'Stream ongoing writes with CDC or binlog replication until lag reaches zero.',
+              'Pause writes briefly and switch the router to the new shards.',
+              'Enable reverse replication to the old shard for safe rollback.'
+            ]
+          },
+          {
+            heading: 'Hot Spot and Index Controls',
+            rules: [
+              'Salting: Append a small random suffix to a hot key so writes spread across multiple shards.',
+              'Local Secondary Index: Keep writes fast on one shard, but accept Scatter-Gather reads.',
+              'Global Secondary Index: Keep reads fast on one shard, but update the index asynchronously.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Shard Key Selection',
+        summary: 'Justify sharding with storage or write numbers. Pick a Shard Key with high cardinality and state how you avoid cross-shard queries.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Estimate total data size and peak write QPS to prove one node is not enough.',
+              'Choose a Shard Key with high cardinality that appears in most queries.',
+              'Pick Hash or Range partitioning and explain how routing maps keys to shards.',
+              'Check for celebrity or tenant hot spots and state a salting or isolation plan.',
+              'Explain how secondary indexes work without full Scatter-Gather storms.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the Shard Key choice: "Shard by user_id so 95% of queries hit one shard."',
+              'State the range tradeoff: "Hash partitioning prevents timestamp hot spots but disables range scans."',
+              'State the operational cost: "Avoid cross-shard transactions by co-locating related entities under one Shard Key."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Fleet Rebalancing and Tail Latency',
+        summary: 'At large scale, sharding is an operational system. Minimize Scatter-Gather fan-out, automate splits, and avoid premature sharding.',
+        sections: [
+          {
+            heading: 'Rebalancing and Fan-Out Control',
+            rules: [
+              'Use fixed logical shards (such as 1,024 virtual shards) mapped to physical hosts to simplify moves.',
+              'Never use modulo-N hashing directly on physical servers; adding one server moves almost all keys.',
+              'Scatter-Gather across 100 shards amplifies tail latency because the response waits for the slowest shard.'
+            ]
+          },
+          {
+            heading: 'Cell Isolation and Cost',
+            rules: [
+              'Isolate massive enterprise tenants into dedicated shards to protect smaller tenants.',
+              'Use automated range-splitting engines (such as Vitess, Spanner, or CockroachDB) to avoid manual resharding.',
+              'Track per-shard CPU and storage skew; alert when the hottest shard exceeds twice the median load.'
+            ]
+          },
+          {
+            heading: 'When Not to Shard',
+            rules: [
+              'Do not shard when vertical scaling, read replicas, or query indexing solve the bottleneck.',
+              'Sharding permanently increases engineering cost for schema migrations, backups, and joins.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'consistency-models': {
@@ -1627,7 +1878,130 @@ function getWriteShardKey(entityId) {
         correctIndex: 1,
         explanation: 'Spanner’s commit wait (waiting out the ~7ms TrueTime uncertainty bound) guarantees that causally later transactions always get strictly higher timestamps, allowing read-only snapshots to read locally without locks.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Eventual Consistency', definition: 'A guarantee that all replicas converge to the same value if writes stop.' },
+        { term: 'Causal Consistency', definition: 'A guarantee that every node sees cause-and-effect operations in the same order.' },
+        { term: 'Linearizability', definition: 'A guarantee that the system behaves as if only one copy of data exists.' },
+        { term: 'Stale Read', definition: 'A read that returns an older value after a newer write already finished.' },
+        { term: 'Read-Your-Writes', definition: 'A session guarantee that a user always sees their own completed writes.' },
+        { term: 'Serializability', definition: 'A multi-object transaction guarantee that concurrent transactions match some serial order.' },
+        { term: 'External Consistency', definition: 'Strict serializability where transaction order matches real-world completion time.' }
+      ],
+      pass1: {
+        title: 'Core Spectrum of Consistency Models',
+        summary: 'A consistency model defines what value a read can return after a write. Stronger models prevent surprises but add latency.',
+        sections: [
+          {
+            heading: 'Why Consistency Models Matter',
+            text: 'Distributed databases keep copies of data on many servers. Updates take time to travel across the network. The consistency model tells clients what stale values are possible.'
+          },
+          {
+            heading: 'Three Main Levels',
+            steps: [
+              'Eventual Consistency lets replicas serve old values briefly until updates finish copying.',
+              'Causal Consistency preserves the order of related events, such as a question before its reply.',
+              'Linearizability makes every read see the latest completed write immediately.'
+            ]
+          },
+          {
+            heading: 'Core Limits',
+            rules: [
+              'Stronger consistency requires more network coordination between replicas.',
+              'Eventual Consistency gives the lowest latency but forces the application to handle stale reads.',
+              'Linearizability applies to single objects; Serializability applies to multi-object transactions.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Choosing Guarantees and Preventing Anomalies',
+        summary: 'Match each feature to the weakest consistency model that stays correct. Watch for side-channel races between storage and queues.',
+        sections: [
+          {
+            heading: 'Model Selection by Workload',
+            rules: [
+              'Use Eventual Consistency for view counts, product catalogs, and social feeds.',
+              'Use Session Guarantees (Read-Your-Writes and Monotonic Reads) for user profiles and settings.',
+              'Use Causal Consistency for chat threads and collaborative comments.',
+              'Use Linearizability for leader election, unique usernames, and inventory locks.'
+            ]
+          },
+          {
+            heading: 'Preventing Side-Channel Races',
+            steps: [
+              'Write the data object to storage first.',
+              'Wait for the storage write to reach durable visibility.',
+              'Publish the notification message with the object version or ID.',
+              'Have the consumer retry or read from the leader if the version is missing.'
+            ]
+          },
+          {
+            heading: 'Common Consistency Bugs',
+            rules: [
+              'Concurrent reads on different followers can show time moving backward without Monotonic Reads.',
+              'A Kafka event can arrive before async database replication finishes on a follower.',
+              'Quorum reads (W + R > N) still allow stale reads during concurrent writes unless you run read repair.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design for Consistency',
+        summary: 'Do not ask for strong consistency everywhere. Split the system into strict paths and eventual paths with clear business reasons.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'List every core user action and identify where stale data causes money or safety loss.',
+              'Assign Linearizability or Strict Serializability only to those critical paths.',
+              'Assign Eventual Consistency or Read-Your-Writes to feeds, profiles, and search.',
+              'Name the exact mechanism that enforces the guarantee (leader read, quorum, or Raft).',
+              'Explain how clients behave if a network partition slows down the strict path.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the split: "Use strong consistency for seat booking, and eventual consistency for seat-map browsing."',
+              'State the latency cost: "Linearizable reads add one round-trip to the leader or quorum."',
+              'Clarify terminology: "Linearizability is real-time order on one key; Serializability is transaction isolation across keys."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Global Consistency and Hardware Bounds',
+        summary: 'Across continents, physics sets a hard floor on linearizable latency. Use bounded-staleness reads and clock bounds to scale globally.',
+        sections: [
+          {
+            heading: 'Global Strong Consistency Patterns',
+            rules: [
+              'Google Spanner uses TrueTime (GPS and atomic clocks) and commit-wait to guarantee External Consistency.',
+              'Bounded-staleness reads (such as reading a snapshot 5 seconds in the past) run locally without leader locks.',
+              'Causal Consistency is the strongest model that remains available during a network partition.'
+            ]
+          },
+          {
+            heading: 'Latency and Cost Economics',
+            rules: [
+              'Global linearizable writes pay cross-region round-trip latency of 60 to 200 milliseconds.',
+              'Pin user data to a home region so most strong reads and writes stay local.',
+              'Avoid unnecessary linearizable reads on hot keys; they bottleneck the leader CPU.'
+            ]
+          },
+          {
+            heading: 'When Not to Use Linearizability',
+            rules: [
+              'Do not use linearizable reads for analytics, counters, or feeds where 1 second of staleness is acceptable.',
+              'Do not rely on quorum settings alone when the business requires true linearizability; use Raft or Paxos.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'cap-pacelc': {
@@ -2129,7 +2503,131 @@ function getWriteShardKey(entityId) {
         correctIndex: 1,
         explanation: 'CAP Availability is an extreme theoretical property. In production, routing clients to the healthy majority quorum of a 3- or 5-zone CP cluster delivers five-nines availability.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Network Partition', definition: 'A network fault that drops or delays messages between groups of servers.' },
+        { term: 'CAP Consistency', definition: 'Linearizability: every read returns the most recent completed write or an error.' },
+        { term: 'CAP Availability', definition: 'Every non-failing node returns a non-error response to every request.' },
+        { term: 'CP System', definition: 'A system that rejects requests on the minority side of a partition to preserve consistency.' },
+        { term: 'AP System', definition: 'A system that answers requests on both sides of a partition even if data diverges.' },
+        { term: 'PACELC', definition: 'A model stating that systems trade Consistency for Availability during partitions, and Latency for Consistency normally.' },
+        { term: 'Quorum', definition: 'A majority of nodes required to commit or read data safely in a CP cluster.' }
+      ],
+      pass1: {
+        title: 'Core Meaning of CAP and PACELC',
+        summary: 'Networks always fail eventually. During a split, a distributed datastore chooses Consistency or Availability. Normally, it chooses Latency or Consistency.',
+        sections: [
+          {
+            heading: 'Why Partitions Are Not Optional',
+            text: 'Cables break, switches reboot, and garbage collection pauses drop packets. You cannot disable network partitions in a distributed system. You only choose how the system reacts when a partition happens.'
+          },
+          {
+            heading: 'Decision Flow Under PACELC',
+            steps: [
+              'Check if a Network Partition splits the cluster.',
+              'If a partition exists (P), choose Availability (A) or Consistency (C).',
+              'If the network is healthy (E), choose low Latency (L) or strong Consistency (C).',
+              'Apply this choice separately to each data domain in your system.'
+            ]
+          },
+          {
+            heading: 'Core Limits',
+            rules: [
+              'A distributed system cannot pick "CA" and ignore network partitions.',
+              'CP systems return errors on the isolated minority side during a partition.',
+              'AP systems keep serving both sides during a partition, which creates divergent writes.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Real-World Database Classifications',
+        summary: 'Most traffic runs when the network is healthy. Evaluate databases by both their partition behavior and their normal-case latency tradeoff.',
+        sections: [
+          {
+            heading: 'PACELC Categories in Production',
+            rules: [
+              'PC/EC (etcd, ZooKeeper, Spanner): Preserve consistency during partitions and during normal operation.',
+              'PA/EL (Cassandra, DynamoDB default): Stay available during partitions and optimize for low latency normally.',
+              'PC/EL (MongoDB with stale secondary reads): Protect consistency on partitions, but trade consistency for speed normally.',
+              'Many modern databases let you choose Consistency or Latency per query.'
+            ]
+          },
+          {
+            heading: 'Handling a Partition in Practice',
+            steps: [
+              'Deploy consensus nodes across three or five availability zones.',
+              'Route clients to the majority quorum side during a single-zone partition.',
+              'Reject writes on the isolated minority node so split-brain cannot occur.',
+              'For AP stores, define a merge rule (CRDTs or domain reconciliation) before a partition occurs.'
+            ]
+          },
+          {
+            heading: 'Common Misconceptions',
+            rules: [
+              'CAP Availability is not uptime; a CP cluster with 3 zones can still achieve 99.999% uptime.',
+              'CAP Consistency is Linearizability, not the C (Integrity Constraints) in ACID.',
+              'A single-node database is not a distributed CA system; it stops completely when that node fails.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Framing of CAP and PACELC',
+        summary: 'Never say "pick two of three." Use PACELC to show that you understand both outage behavior and everyday latency tradeoffs.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'State clearly that network partitions happen in every distributed system.',
+              'Classify each datastore by its business risk: money and locks need PC/EC; feeds and carts use PA/EL.',
+              'Explain the normal-case tradeoff (E -> L vs C) for your latency SLA.',
+              'Describe how the minority side behaves during a split (error, read-only, or queued retry).',
+              'Explain how diverged AP writes merge after the partition heals.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the CP choice: "Use PC/EC for payment ledgers; an error is safer than a double spend."',
+              'State the AP choice: "Use PA/EL for shopping carts; merge duplicate items after the partition heals."',
+              'State the normal-case cost: "Synchronous cross-region consensus adds 80ms to every write even without a partition."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Nuances Beyond Binary CAP Labels',
+        summary: 'Production systems are rarely pure CP or pure AP. Tune consistency per operation, bound unavailability with quorums, and measure real SLAs.',
+        sections: [
+          {
+            heading: 'Practical Availability vs Theoretical CAP',
+            rules: [
+              'CAP requires every non-failing node to respond, even an isolated minority node.',
+              'In practice, load balancers route users away from isolated zones to the healthy majority quorum.',
+              'Therefore, a multi-AZ CP system often meets strict 99.99% or 99.999% availability SLAs.'
+            ]
+          },
+          {
+            heading: 'Per-Request Consistency Tuning',
+            rules: [
+              'DynamoDB supports eventually consistent reads (EL) and strongly consistent reads (EC) on the same table.',
+              'Separate control-plane metadata (PC/EC) from high-volume data-plane traffic (PA/EL).',
+              'Test partition behavior with fault injection; many "CP" configurations fail under asymmetric network drops.'
+            ]
+          },
+          {
+            heading: 'When Not to Cite CAP',
+            rules: [
+              'Do not use CAP to explain slow queries or lock contention on a healthy network; use PACELC instead.',
+              'Do not choose an AP database when you cannot write safe conflict-resolution logic.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'transactions-isolation': {
@@ -2649,7 +3147,131 @@ WHERE id = 99 AND version = 7 AND stock >= 1;
         correctIndex: 1,
         explanation: 'External RPCs take hundreds of milliseconds to seconds; holding DB locks and connections open across them destroys throughput and risks cascading outages.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Transaction', definition: 'A group of reads and writes that succeeds as one unit or rolls back completely.' },
+        { term: 'ACID', definition: 'Four transaction properties: Atomicity, Consistency, Isolation, and Durability.' },
+        { term: 'Isolation Level', definition: 'The rule set that controls which concurrent changes a transaction can see.' },
+        { term: 'MVCC', definition: 'Multi-Version Concurrency Control, which keeps multiple row versions so readers do not block writers.' },
+        { term: 'Snapshot Isolation', definition: 'An isolation level where each transaction reads from a consistent point-in-time snapshot.' },
+        { term: 'Write Skew', definition: 'A concurrency bug where two transactions read overlapping data and write different rows that break a rule.' },
+        { term: 'SSI', definition: 'Serializable Snapshot Isolation, an optimistic method that aborts transactions with serializability conflicts.' }
+      ],
+      pass1: {
+        title: 'Core Function of Database Transactions',
+        summary: 'Transactions group multiple database steps into one safe unit. Isolation levels protect concurrent users from seeing half-finished work.',
+        sections: [
+          {
+            heading: 'Why You Use Transactions',
+            text: 'A bank transfer debits one account and credits another. If the server crashes between steps, money disappears. A transaction commits both steps together or rolls both back.'
+          },
+          {
+            heading: 'Basic Transaction Procedure',
+            steps: [
+              'The application sends BEGIN to start a transaction.',
+              'The database executes each read and write inside that transaction.',
+              'If any step fails, the application sends ROLLBACK to undo all changes.',
+              'If all steps succeed, the application sends COMMIT.',
+              'The database writes the commit record to durable storage and confirms success.'
+            ]
+          },
+          {
+            heading: 'Core Limits',
+            rules: [
+              'Higher isolation levels prevent more concurrency bugs but increase lock waits or aborts.',
+              'Default Read Committed prevents dirty reads, but it still allows lost updates and write skew.',
+              'Long-running transactions hold locks and memory longer, which slows down other users.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Concurrency Anomalies and Isolation Mechanics',
+        summary: 'Understand which anomaly each isolation level stops. Use MVCC for read concurrency and explicit locks or SSI for strict invariants.',
+        sections: [
+          {
+            heading: 'Isolation Level Selection',
+            rules: [
+              'Read Committed: Stops Dirty Reads and Dirty Writes. Allows Non-Repeatable Reads and Lost Updates.',
+              'Snapshot Isolation (Repeatable Read): Stops Non-Repeatable Reads using MVCC snapshots. Still allows Write Skew.',
+              'Serializable (2PL or SSI): Stops all concurrency anomalies, including Phantoms and Write Skew.'
+            ]
+          },
+          {
+            heading: 'Preventing Lost Updates and Write Skew',
+            steps: [
+              'For single-row counters, use an atomic SQL update (UPDATE accounts SET balance = balance - 10 WHERE balance >= 10).',
+              'For read-modify-write flows, use SELECT ... FOR UPDATE or optimistic Compare-And-Swap with a version column.',
+              'For multi-row invariants, use Serializable isolation (SSI) or materialize a lock row.',
+              'Always add retry logic in the application when the database aborts a transaction for serialization failure.'
+            ]
+          },
+          {
+            heading: 'MVCC vs 2PL Mechanics',
+            rules: [
+              'MVCC lets readers read old row versions without blocking writers, and writers do not block readers.',
+              'Two-Phase Locking (2PL) uses shared and exclusive locks, which causes lock contention and deadlocks.',
+              'SSI runs optimistically on MVCC snapshots and aborts only when it detects a dangerous dependency cycle.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design for Concurrency Safety',
+        summary: 'Identify the exact concurrency bug in the prompt (double booking, negative balance, write skew) and pick the lightest safe fix.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Identify every critical invariant (no negative balance, no double seat booking).',
+              'Check if a single atomic conditional UPDATE solves the invariant.',
+              'If the check spans multiple rows, note the risk of Write Skew under Snapshot Isolation.',
+              'Choose SELECT FOR UPDATE, optimistic versioning, or SSI and state the retry policy.',
+              'Keep every transaction short and free of external network calls.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the MVCC advantage: "Snapshot Isolation keeps analytics reads fast without blocking OLTP writes."',
+              'State the contention tradeoff: "Use optimistic CAS for low-contention rows and pessimistic locks for hot inventory."',
+              'State the retry rule: "With SSI, clients must retry serialization errors (SQLSTATE 40001) with jitter."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Production Hazards and MVCC Overhead',
+        summary: 'At scale, transaction design directly controls tail latency and database health. Keep transactions tiny and monitor MVCC bloat.',
+        sections: [
+          {
+            heading: 'Operational Hazards',
+            rules: [
+              'Never call an external HTTP API inside an open SQL transaction; slow networks exhaust connection pools.',
+              'Long idle-in-transaction sessions pin old MVCC snapshots and block Postgres VACUUM from reclaiming dead rows.',
+              'Deadlocks happen when two transactions lock rows in opposite order; always lock rows in sorted ID order.'
+            ]
+          },
+          {
+            heading: 'Performance and Cost Controls',
+            rules: [
+              'Set strict statement_timeout and idle_in_transaction_session_timeout limits on every database role.',
+              'Use SSI when contention is low to moderate; high contention causes high abort rates and wasted CPU.',
+              'Avoid global Serializable isolation on read-heavy tables if only one workflow needs strict invariants.'
+            ]
+          },
+          {
+            heading: 'When Not to Use Serializable Isolation',
+            rules: [
+              'Do not turn on Serializable globally when an atomic conditional UPDATE or unique index solves the problem.',
+              'Do not use database locks to hold state while a human user fills out a checkout form; use timed leases.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'distributed-transactions': {
@@ -3170,7 +3792,132 @@ async function checkoutSaga(order) {
         correctIndex: 1,
         explanation: 'Because Sagas lack automatic ACID Isolation, Semantic Locks expose the in-flight state (`PENDING`/`RESERVED`) at the application level to prevent conflicting mutations.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Two-Phase Commit (2PC)', definition: 'A blocking protocol that coordinates an atomic commit across multiple databases.' },
+        { term: 'Coordinator', definition: 'The node that asks participants to prepare and then sends the final commit or abort decision.' },
+        { term: 'Saga', definition: 'A sequence of local transactions where each step has a compensating action to undo it on failure.' },
+        { term: 'Compensating Transaction', definition: 'A local write that reverses the business effect of an earlier committed Saga step.' },
+        { term: 'Transactional Outbox', definition: 'A pattern that writes domain data and an event record in one local database transaction.' },
+        { term: 'Idempotency Key', definition: 'A unique client token that lets a service safely ignore duplicate retry requests.' },
+        { term: 'Semantic Lock', definition: 'An application-level state such as PENDING that warns other operations of an active Saga.' }
+      ],
+      pass1: {
+        title: 'Core Problem of Distributed Transactions',
+        summary: 'Microservices store data in separate databases. Distributed transaction patterns keep multi-service workflows consistent when one service fails.',
+        sections: [
+          {
+            heading: 'Why Single-Database ACID Is Not Enough',
+            text: 'An order service, payment service, and inventory service each own a separate database. A normal SQL transaction cannot span all three databases. You need a coordination pattern to avoid half-finished orders.'
+          },
+          {
+            heading: 'Basic Saga Procedure',
+            steps: [
+              'The Order service creates an order in PENDING state in its local database.',
+              'The Inventory service reserves the item in its local database.',
+              'The Payment service charges the customer card.',
+              'If Payment succeeds, the Order service marks the order CONFIRMED.',
+              'If Payment fails, the Inventory service runs a Compensating Transaction to release the item.'
+            ]
+          },
+          {
+            heading: 'Core Limits',
+            rules: [
+              'Two-Phase Commit gives strong atomicity, but it holds database locks across network calls.',
+              'Sagas avoid long locks and scale across services, but they do not provide automatic isolation.',
+              'Every Saga step and compensating step must be idempotent because messages can arrive twice.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: '2PC, Transactional Outbox, and Saga Patterns',
+        summary: 'Use 2PC only inside tightly coupled databases. Use the Transactional Outbox and Sagas for independent microservices.',
+        sections: [
+          {
+            heading: 'Pattern Selection',
+            rules: [
+              'Use 2PC only inside a single distributed database (such as Spanner or CockroachDB) with fast networks.',
+              'Use Choreography Sagas for simple 2-step or 3-step workflows that communicate through events.',
+              'Use Orchestration Sagas for complex multi-step workflows so one orchestrator tracks state and retries.'
+            ]
+          },
+          {
+            heading: 'Transactional Outbox Procedure',
+            steps: [
+              'Start a local database transaction in the service.',
+              'Update the business table and insert the outgoing event into an outbox table.',
+              'Commit the local database transaction atomically.',
+              'A relay process or CDC reader publishes the outbox row to Kafka.',
+              'The consumer deduplicates the event using an Idempotency Key.'
+            ]
+          },
+          {
+            heading: 'Failure Modes and Fixes',
+            rules: [
+              '2PC Blocking: If the coordinator crashes after Prepare, participants hold locks in doubt until recovery.',
+              'Dual-Write Bug: Never update a database and publish to Kafka without an Outbox; one can fail alone.',
+              'Missing Isolation: Use Semantic Locks (PENDING or RESERVED) so concurrent requests respect in-flight Sagas.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design for Cross-Service Workflows',
+        summary: 'Explain why you avoid 2PC across microservices. Draw the Outbox table, the Saga state machine, and the idempotency check.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Reject cross-microservice 2PC and explain its coordinator-blocking and lock-holding risks.',
+              'Choose Orchestration Saga for checkout or booking flows with more than three services.',
+              'Add a Transactional Outbox table to guarantee reliable event publishing.',
+              'Define the forward step and Compensating Transaction for every service in the Saga.',
+              'Add Idempotency Keys and Semantic Locks to handle retries and concurrent reads.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the isolation tradeoff: "Sagas give eventual consistency and high availability, not ACID isolation."',
+              'State the ordering rule: "Place the non-reversible step (the pivot transaction, such as charging a card) carefully."',
+              'State the retry guarantee: "Outbox plus consumer deduplication achieves effectively-once business processing."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Production Saga Reliability and Boundaries',
+        summary: 'At large scale, Saga failures happen daily. Build durable workflow engines, dead-letter queues, and reconciliation jobs.',
+        sections: [
+          {
+            heading: 'Workflow Engines and Recovery',
+            rules: [
+              'Use a durable workflow engine (such as Temporal or Step Functions) instead of ad-hoc cron retry scripts.',
+              'Compensating transactions cannot fail permanently; retry them with exponential backoff until they succeed.',
+              'Run daily reconciliation jobs that compare ledger totals across services to detect silent drift.'
+            ]
+          },
+          {
+            heading: 'Boundary and Cost Control',
+            rules: [
+              'Co-locate tightly coupled entities in one database whenever possible to use normal local ACID transactions.',
+              'Expire Semantic Locks with a TTL so abandoned Sagas do not hold inventory forever.',
+              'Avoid Choreography Sagas with more than four services; cyclic event chains become impossible to debug.'
+            ]
+          },
+          {
+            heading: 'When Not to Use a Distributed Transaction',
+            rules: [
+              'Do not split a single bounded context into two microservices just to coordinate them with a Saga.',
+              'Do not use 2PC across external third-party APIs that do not support a Prepare phase.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'clocks-ordering': {
@@ -3699,7 +4446,130 @@ function compareVectorClocks(a, b) {
         correctIndex: 1,
         explanation: 'Vector Clocks scale poorly with hundreds of nodes/clients (`O(N)` metadata). HLC packs physical + logical causality into a constant 64-bit value.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Time-of-Day Clock', definition: 'A wall clock synchronized by NTP that can jump forward or backward.' },
+        { term: 'Monotonic Clock', definition: 'A local hardware counter that always moves forward and measures elapsed duration.' },
+        { term: 'Clock Skew', definition: 'The time difference between physical clocks on two separate servers.' },
+        { term: 'Lamport Timestamp', definition: 'A single logical counter that orders causal events across nodes.' },
+        { term: 'Vector Clock', definition: 'An array of per-node logical counters that detects causal order and concurrent conflicts.' },
+        { term: 'HLC (Hybrid Logical Clock)', definition: 'A 64-bit timestamp that combines physical time with a small logical counter.' },
+        { term: 'TrueTime', definition: 'Google hardware clock API that returns a bounded time interval [earliest, latest].' }
+      ],
+      pass1: {
+        title: 'Why Physical Clocks Fail in Distributed Systems',
+        summary: 'Server clocks drift at different speeds. Do not trust wall-clock timestamps from different machines to decide which event happened first.',
+        sections: [
+          {
+            heading: 'Two Clocks Inside Every Server',
+            text: 'Every server has a Time-of-Day clock and a Monotonic clock. The Time-of-Day clock tells the calendar date, but NTP adjustments can make it jump backward. The Monotonic clock never jumps backward and safely measures timeouts.'
+          },
+          {
+            heading: 'Safe Timing Procedure',
+            steps: [
+              'Use the Monotonic clock to measure request latency and lease timeouts.',
+              'Use the Time-of-Day clock only for human-readable logs and calendar dates.',
+              'Do not compare Time-of-Day timestamps from two servers to order concurrent writes.',
+              'Use a logical clock or a single leader sequence number to order distributed events.'
+            ]
+          },
+          {
+            heading: 'Core Limits',
+            rules: [
+              'NTP keeps server clocks within milliseconds, but network delays still cause Clock Skew.',
+              'Last-Write-Wins (LWW) using wall clocks silently drops writes from a server with a slower clock.',
+              'A Monotonic clock is meaningful only on the single machine that generated it.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Logical Clocks and Causal Ordering',
+        summary: 'Logical clocks track cause-and-effect without relying on synchronized hardware. Choose Lamport, Vector, or Hybrid Logical Clocks by your metadata budget.',
+        sections: [
+          {
+            heading: 'Clock Type Selection',
+            rules: [
+              'Lamport Timestamp: Proves that if A caused B, then T(A) < T(B). It cannot detect concurrent events.',
+              'Vector Clock: Detects both causal order and concurrent conflicts, but its size grows with node count.',
+              'Hybrid Logical Clock (HLC): Preserves causality in a fixed 64-bit value that stays close to physical time.'
+            ]
+          },
+          {
+            heading: 'Lamport Timestamp Update Procedure',
+            steps: [
+              'Each node keeps a local integer counter starting at zero.',
+              'Before a local event, the node increments its counter by one.',
+              'When sending a message, the node attaches its current counter value.',
+              'When receiving a message, the node sets its counter to max(local, received) + 1.'
+            ]
+          },
+          {
+            heading: 'Common Clock Bugs',
+            rules: [
+              'Wall-clock timeouts can expire early or hang forever if NTP steps the clock.',
+              'Two nodes with the same Lamport Timestamp need a tie-breaker (such as Node ID) for total order.',
+              'Lamport Timestamps alone cannot enforce uniqueness without a central coordinator or consensus.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design for Event Ordering',
+        summary: 'When an interview asks for global event order, reject raw NTP timestamps immediately. Pick the simplest ordering mechanism that fits.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Identify whether the feature needs single-entity order, causal order, or global total order.',
+              'Use a single-leader sequence number or Kafka partition offset for per-entity order.',
+              'Use Snowflake IDs or HLC when you need roughly time-sorted distributed IDs.',
+              'Use Vector Clocks only when a small set of replicas must detect concurrent write conflicts.',
+              'Use Consensus (Raft or Paxos) when every node must agree on one strict global order.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the LWW risk: "Wall-clock LWW risks silent data loss when Clock Skew exceeds write intervals."',
+              'State the HLC benefit: "HLC gives O(1) metadata size and supports consistent point-in-time snapshots."',
+              'State the ordering limit: "Logical clocks order events after the fact; consensus orders events before commit."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Clock Uncertainty Bounds at Global Scale',
+        summary: 'Distributed SQL databases use bounded clock uncertainty to commit globally without a single bottleneck. Measure and monitor clock drift continuously.',
+        sections: [
+          {
+            heading: 'TrueTime vs Commodity HLC',
+            rules: [
+              'Google Spanner uses GPS receivers and atomic clocks to keep TrueTime uncertainty around 7 milliseconds.',
+              'Spanner waits out the uncertainty window before committing (commit-wait) to guarantee External Consistency.',
+              'CockroachDB uses commodity NTP plus HLC and restarts read transactions when a write falls inside the uncertainty window.'
+            ]
+          },
+          {
+            heading: 'Operational Clock Hygiene',
+            rules: [
+              'Configure NTP slewing (gradual rate adjustment) instead of abrupt clock stepping on database hosts.',
+              'Alert and fence any node whose clock offset exceeds the database maximum skew threshold (such as 250ms).',
+              'Use PTP (Precision Time Protocol) in data centers that require sub-millisecond clock bounds.'
+            ]
+          },
+          {
+            heading: 'When Not to Use Vector Clocks',
+            rules: [
+              'Do not use per-client Vector Clocks in systems with millions of clients; metadata grows without bound.',
+              'Do not rely on synchronized clocks to replace Fencing Tokens or Consensus for mutual exclusion.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   consensus: {
@@ -4208,7 +5078,131 @@ function compareVectorClocks(a, b) {
         correctIndex: 2,
         explanation: 'Single-group Raft (etcd/ZooKeeper) is a control-plane metadata store (small datasets, < 8 GB). High-volume data-plane workloads require sharded storage (Multi-Raft, DynamoDB, Cassandra, sharded SQL).'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Consensus', definition: 'A protocol where a cluster of nodes agrees on one ordered sequence of values despite failures.' },
+        { term: 'Raft', definition: 'A leader-based consensus algorithm split into leader election, log replication, and safety.' },
+        { term: 'Term', definition: 'A monotonic integer in Raft that acts as a logical clock for each leader epoch.' },
+        { term: 'Quorum', definition: 'A strict majority of nodes, calculated as floor(N / 2) + 1.' },
+        { term: 'Committed Entry', definition: 'A log entry stored on a majority of nodes that will never be lost.' },
+        { term: 'Split Vote', definition: 'An election round where multiple candidates divide the votes and none wins a majority.' },
+        { term: 'Multi-Raft', definition: 'An architecture that runs thousands of independent Raft groups across sharded data ranges.' }
+      ],
+      pass1: {
+        title: 'Core Function of Consensus Algorithms',
+        summary: 'Consensus lets a group of servers agree on the same decisions even when some servers crash. Raft uses one leader and a majority vote.',
+        sections: [
+          {
+            heading: 'Why You Need Consensus',
+            text: 'In a distributed cluster, servers crash and networks drop messages. Consensus guarantees that all healthy servers apply the same log of commands in the same order. It prevents two leaders from making conflicting decisions.'
+          },
+          {
+            heading: 'Raft Normal Write Procedure',
+            steps: [
+              'The client sends a command to the current Raft leader.',
+              'The leader appends the command to its local write-ahead log.',
+              'The leader sends AppendEntries RPCs to all followers.',
+              'Each follower writes the entry to its log and replies with success.',
+              'Once a majority Quorum confirms, the leader commits the entry and replies to the client.'
+            ]
+          },
+          {
+            heading: 'Core Limits',
+            rules: [
+              'A cluster of 2F + 1 nodes survives up to F crashed nodes.',
+              'Always deploy an odd number of nodes (3 or 5); an even number gives no extra fault tolerance.',
+              'If fewer than a majority of nodes are reachable, the cluster stops accepting writes.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Leader Election, Safety, and Failure Modes',
+        summary: 'Raft ensures at most one leader per Term and guarantees that a new leader holds every previously committed entry.',
+        sections: [
+          {
+            heading: 'Raft Leader Election Procedure',
+            steps: [
+              'A follower stops receiving leader heartbeats and its randomized election timer expires.',
+              'The follower increments its Term, becomes a candidate, and votes for itself.',
+              'The candidate sends RequestVote RPCs with its last log index and term.',
+              'A peer votes once per Term, and only if the candidate log is equally up to date.',
+              'The candidate that receives a majority Quorum becomes the new leader and sends heartbeats.'
+            ]
+          },
+          {
+            heading: 'Safety Rules and Edge Cases',
+            rules: [
+              'Randomized election timeouts (such as 150 to 300ms) break Split Votes quickly.',
+              'A leader can commit entries from a previous Term only after committing one entry from its current Term.',
+              'Linearizable reads require a leader heartbeat check (ReadIndex) or a valid Leader Lease to avoid stale reads.'
+            ]
+          },
+          {
+            heading: 'Cluster Membership Changes',
+            rules: [
+              'Never add or remove multiple nodes in one step; two disjoint quorums can form.',
+              'Change cluster membership one node at a time, or use Joint Consensus.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design Using Consensus',
+        summary: 'Use consensus systems (etcd, ZooKeeper, Consul) for small, critical control-plane state. Never put bulk application data into a single Raft group.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Identify control-plane needs: leader election, shard maps, config, and distributed locks.',
+              'Place a 3-node or 5-node etcd or ZooKeeper cluster across separate availability zones.',
+              'State the fault-tolerance math: 3 nodes tolerate 1 failure; 5 nodes tolerate 2 failures.',
+              'Explain that consensus prevents Split-Brain via monotonic Terms and majority Quorums.',
+              'Keep high-volume user data in sharded databases, not in the consensus store.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the cluster size choice: "Use 5 nodes for production so you survive 1 crash during a planned maintenance reboot."',
+              'State the latency cost: "Every consensus write waits for disk fsync on a majority Quorum."',
+              'State the scaling path: "To scale consensus writes horizontally, shard data into Multi-Raft groups."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Multi-Raft, Disk I/O, and Control-Plane Hygiene',
+        summary: 'Single-group Raft bottlenecks on one leader CPU and disk fsync. Scale data planes with Multi-Raft and isolate consensus hardware.',
+        sections: [
+          {
+            heading: 'Scaling Beyond One Raft Group',
+            rules: [
+              'CockroachDB, TiKV, and Spanner split data into thousands of 64 MB ranges, each running its own Raft group.',
+              'Multi-Raft spreads leader duties across every server so write throughput scales linearly with nodes.',
+              'Coalesce heartbeats per node pair so 10,000 Raft groups do not flood the network.'
+            ]
+          },
+          {
+            heading: 'Production Operations and Tail Latency',
+            rules: [
+              'Run etcd on dedicated fast NVMe SSDs; slow disk fsync triggers false leader elections.',
+              'Compact logs and take periodic snapshots so new or restarted followers catch up fast.',
+              'Keep single-group etcd datasets small (under 8 GB) to avoid high RAM usage and slow snapshots.'
+            ]
+          },
+          {
+            heading: 'When Not to Build or Use Single-Group Consensus',
+            rules: [
+              'Never implement Raft or Paxos from scratch in production; use proven engines such as etcd or ZooKeeper.',
+              'Do not use a single Raft cluster for 50,000 writes per second of user chat or clickstream data.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'distributed-locks': {
@@ -4725,6 +5719,129 @@ WHERE resource_id = $3
         correctIndex: 2,
         explanation: 'Pushing mutual exclusion directly into the sharded datastore (atomic SQL update / CAS + unique idempotency key) eliminates external lock services, avoids etcd bottlenecks, and scales horizontally.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Distributed Lock', definition: 'A coordination token that grants exclusive access to a shared resource across separate servers.' },
+        { term: 'Lease', definition: 'A time-limited lock that expires automatically if the holder crashes or stops renewing.' },
+        { term: 'Fencing Token', definition: 'A strictly increasing number issued with each lock that storage checks to block stale holders.' },
+        { term: 'Zombie Client', definition: 'A paused client that wakes up after its lease expired and tries to write with an old lock.' },
+        { term: 'Thundering Herd', definition: 'A spike of requests when many waiting clients wake up at the same time after a lock releases.' },
+        { term: 'CAS (Compare-And-Swap)', definition: 'An atomic database update that succeeds only if the current row version matches the expected version.' }
+      ],
+      pass1: {
+        title: 'Core Function of Distributed Locks',
+        summary: 'A distributed lock stops two servers from modifying the same resource at the same time. Always attach a timeout lease so a crashed server does not hold the lock forever.',
+        sections: [
+          {
+            heading: 'Why You Use Distributed Locks',
+            text: 'Multiple stateless servers process requests in parallel. Without coordination, two servers can run the same billing job or overwrite the same file. A distributed lock lets only one server hold the resource at a time.'
+          },
+          {
+            heading: 'Basic Lock and Lease Procedure',
+            steps: [
+              'The client requests a lock key with a unique owner ID and a TTL lease.',
+              'The lock service creates the key atomically only if it does not already exist.',
+              'If creation succeeds, the client performs its work on the shared resource.',
+              'If the work takes longer, the client renews the lease before the TTL expires.',
+              'When finished, the client deletes the key only if the stored owner ID matches its own.'
+            ]
+          },
+          {
+            heading: 'Core Limits',
+            rules: [
+              'A lock without a TTL causes a permanent deadlock if the holder crashes.',
+              'A client can pause during garbage collection while its lease expires and another client takes the lock.',
+              'Deleting a lock without checking the owner ID can accidentally delete another client lock.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Efficiency vs Correctness and Fencing Tokens',
+        summary: 'Separate efficiency locks from correctness locks. For true correctness, a consensus lock service must issue monotonic Fencing Tokens that storage validates.',
+        sections: [
+          {
+            heading: 'Two Purposes of Locking',
+            rules: [
+              'Efficiency Lock: Prevents duplicate work (such as sending one email twice or rebuilding one cache key). Redis SET NX PX is acceptable.',
+              'Correctness Lock: Prevents data corruption or double spending. Redis alone is unsafe; use etcd or ZooKeeper with Fencing Tokens.'
+            ]
+          },
+          {
+            heading: 'Fencing Token Validation Procedure',
+            steps: [
+              'Client A acquires the lock from etcd and receives Fencing Token 33.',
+              'Client A pauses for 20 seconds and its lease expires.',
+              'Client B acquires the lock and receives Fencing Token 34.',
+              'Client B writes to the database with Token 34; the database records 34 as the highest token.',
+              'Client A wakes up and sends a write with Token 33; the database rejects 33 because 33 < 34.'
+            ]
+          },
+          {
+            heading: 'Failure Modes and Fixes',
+            rules: [
+              'Redis Async Failover: A primary crash before replication loses the lock key and lets two clients hold the lock.',
+              'Redlock Clock Risk: Redlock depends on bounded clock drift and still cannot stop a Zombie Client without Fencing Tokens.',
+              'Thundering Herd: In ZooKeeper, watch only the previous sequential node (k - 1) so each release wakes one waiter.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design for Mutual Exclusion',
+        summary: 'First ask if the database itself can enforce mutual exclusion. Only add an external lock service when coordination spans external systems.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Ask whether the lock protects efficiency or strict data correctness.',
+              'Check if an atomic SQL update, unique constraint, or optimistic CAS removes the need for a lock.',
+              'For efficiency locks, use Redis SET key owner_id NX PX ttl with a Lua unlock script.',
+              'For correctness locks, use etcd leases or ZooKeeper ephemeral nodes plus monotonic Fencing Tokens.',
+              'Show clearly that the downstream storage checks the Fencing Token on every write.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the correctness rule: "No lock service alone stops a Zombie Client; the storage tier must validate Fencing Tokens."',
+              'State the Redis boundary: "Use Redis locks only when an occasional duplicate execution is safe and idempotent."',
+              'State the scaling choice: "Push per-user locking into sharded SQL CAS updates instead of one etcd cluster."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Lockless Alternatives and High-Throughput Scaling',
+        summary: 'External lock services become central bottlenecks at high QPS. Replace locks with database invariants, idempotency, and partitioned ownership.',
+        sections: [
+          {
+            heading: 'Lockless Patterns at Scale',
+            rules: [
+              'Wallet balances: Use atomic conditional SQL (WHERE balance >= amount) plus a unique Idempotency Key.',
+              'Optimistic concurrency: Use a version column (WHERE version = v) to avoid holding external locks.',
+              'Single-writer partitioning: Route all events for one key to one Kafka partition so one consumer owns it without locks.'
+            ]
+          },
+          {
+            heading: 'Control-Plane Lock Hygiene',
+            rules: [
+              'Keep lock hold times short; never hold a distributed lock across slow external RPC calls.',
+              'Monitor lock wait latency, lease expiration counts, and fenced write rejections.',
+              'Do not run 50,000 lock acquisitions per second through a single etcd Raft cluster.'
+            ]
+          },
+          {
+            heading: 'When Not to Use a Distributed Lock',
+            rules: [
+              'Do not add a distributed lock when a unique database index or atomic CAS already prevents the conflict.',
+              'Do not use Redlock for financial correctness; prefer consensus-backed Fencing Tokens or database transactions.'
+            ]
+          }
+        ]
+      }
+    }
   }
 };

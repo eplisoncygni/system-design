@@ -607,7 +607,134 @@ function jumpConsistentHash(key64BigInt, numBuckets) {
         correctIndex: 2,
         explanation: 'More vnodes or SHA-256 still map one key to one server, and random round-robin destroys cache hit rates across all 40 servers. Bounded-Load Consistent Hashing keeps normal keys on 1 server and spills only the viral key onto 2–3 neighbors.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Hash Ring', definition: 'A circular range of integer values (0 to 2^32 - 1) that holds both server positions and key positions.' },
+        { term: 'Virtual Node (Vnode)', definition: 'One of many ring positions that maps to a single physical server to balance key distribution.' },
+        { term: 'Key Churn', definition: 'The fraction of keys that move to a different server when a server joins or leaves.' },
+        { term: 'Preference List', definition: 'The ordered list of distinct physical servers clockwise from a key that store its replicas.' },
+        { term: 'Bounded Load', definition: 'A routing limit that caps each server at a fixed multiple of the average cluster load.' },
+        { term: 'Hash Slot', definition: 'A fixed logical bucket (such as 0 to 16,383 in Redis) that maps keys to a shard.' },
+        { term: 'Maglev Table', definition: 'A fixed-size lookup array that maps packet hashes to backend servers in O(1) time.' }
+      ],
+      pass1: {
+        title: 'Core Function of Consistent Hashing',
+        summary: 'Consistent hashing places keys and servers on one circular Hash Ring. Adding or removing a server moves only 1/N of the keys.',
+        sections: [
+          {
+            heading: 'Why Modulo Hashing Fails',
+            text: 'Modulo hashing computes hash(key) % N to pick a server. When N changes, almost every key gets a new remainder. A cache cluster loses most of its stored keys at once.'
+          },
+          {
+            heading: 'Basic Ring Lookup Procedure',
+            steps: [
+              'Compute the hash value of each server and place it on the Hash Ring.',
+              'Sort all server hash positions in an array or balanced tree.',
+              'Compute the hash value of the incoming key.',
+              'Search the sorted positions for the first server hash equal to or greater than the key hash.',
+              'If the key hash exceeds the largest server position, wrap around to the first server.'
+            ]
+          },
+          {
+            heading: 'Core Rules',
+            rules: [
+              'Adding one server to an N-node ring moves only about 1/(N + 1) of all keys.',
+              'Removing one server moves only its 1/N keys to the next clockwise server.',
+              'Use a uniform hash function such as MurmurHash3 or xxHash to avoid key clustering.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Virtual Nodes, Replication, and Modern Variants',
+        summary: 'Use Virtual Nodes to balance load and spread failures. Pick the hashing variant that matches your cluster size and failure pattern.',
+        sections: [
+          {
+            heading: 'Virtual Nodes and Hardware Weights',
+            rules: [
+              'Assign 100 to 256 Virtual Nodes per physical server to cut partition size variance below 10%.',
+              'When a physical server fails, its scattered Virtual Nodes spread the lost load across all surviving servers.',
+              'Assign more Virtual Nodes to servers with larger RAM or CPU capacity.'
+            ]
+          },
+          {
+            heading: 'Fault-Tolerant Replication Procedure',
+            steps: [
+              'Hash the key onto the Hash Ring.',
+              'Walk clockwise from the key position to build the Preference List.',
+              'Skip any Virtual Node that belongs to a physical server already in the list.',
+              'Skip servers in the same rack or Availability Zone when higher fault isolation is required.',
+              'Stop when the list contains R distinct physical servers.'
+            ]
+          },
+          {
+            heading: 'Variant Selection and Failure Controls',
+            rules: [
+              'Use Bounded Load (1.25x average cap) to spill viral hot-key traffic clockwise to the next non-full server.',
+              'Use Rendezvous Hashing for small clusters (under 100 nodes) that need zero ring metadata.',
+              'Use fixed Hash Slots (like Redis Cluster) when you need clean, atomic shard migration.',
+              'Do not use Jump Consistent Hash if arbitrary interior servers can crash and leave the cluster.',
+              'Synchronize ring membership through a coordinator or proxy to prevent split-brain routing.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Capacity Procedure',
+        summary: 'Justify consistent hashing with Key Churn math, size the routing table, and state how you handle hot keys.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Compare modulo Key Churn (N/(N + 1)) against consistent hashing Key Churn (1/(N + 1)).',
+              'Choose 150 Virtual Nodes per server and verify the routing table fits in CPU cache.',
+              'State the binary search lookup time as O(log(N * V)).',
+              'Explain host and Availability Zone deduplication when walking the ring for replicas.',
+              'Ramp up Virtual Nodes gradually when adding new cache servers to protect the database.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the churn limit: "Consistent hashing minimizes Key Churn to 1/N, not zero."',
+              'State the hot-key limit: "Consistent hashing balances keys, not request volume; add Bounded Load or L1 caching for hot keys."',
+              'State the variant choice: "Use fixed Hash Slots for managed storage and a Hash Ring for dynamic cache fleets."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Hyperscale Routing and Blast-Radius Control',
+        summary: 'At large scale, move from binary search to O(1) tables and bound multi-node failure overlap in storage clusters.',
+        sections: [
+          {
+            heading: 'O(1) Load Balancing with Maglev',
+            rules: [
+              'Use a Maglev Table (such as 65,537 slots) for L4 load balancers that route millions of packets per second.',
+              'Index the table in O(1) time to keep less than 1% load skew and high TCP flow affinity during churn.'
+            ]
+          },
+          {
+            heading: 'Storage Blast Radius and Topology',
+            rules: [
+              'Do not assign 500 or more random Virtual Nodes per server in a large replicated storage cluster.',
+              'High Virtual Node counts pair every server with almost every other server, so any 3 simultaneous failures can lose quorum.',
+              'Cap Virtual Nodes low (4 to 16) or pair fixed partitions with Copysets to bound failure blast radius.',
+              'Use a dedicated routing proxy tier when fat-client connection counts or topology drift become too large.'
+            ]
+          },
+          {
+            heading: 'When Not to Use a Hash Ring',
+            rules: [
+              'Do not use a dynamic Hash Ring for fixed bucket counts; use Jump Consistent Hash with O(1) memory.',
+              'Do not add more Virtual Nodes to fix a single hot key; use Bounded Load, key salting, or edge caching.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'bloom-filters': {
@@ -1236,6 +1363,128 @@ class CountMinSketch {
         correctIndex: 2,
         explanation: 'Standard Bloom Filters and static Xor Filters do not support deletions, and HyperLogLog counts cardinality rather than membership. Cuckoo Filters support O(1) deletes and beat Bloom Filters on space efficiency below ~3% FP.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Bloom Filter', definition: 'A compact bit array that tests set membership with zero false negatives and a small false-positive rate.' },
+        { term: 'False Positive', definition: 'A query result that says an absent item is present in the set.' },
+        { term: 'False Negative', definition: 'A query result that says a present item is absent from the set.' },
+        { term: 'HyperLogLog (HLL)', definition: 'A fixed-size probabilistic sketch that estimates the count of unique items in a stream.' },
+        { term: 'Count-Min Sketch (CMS)', definition: 'A 2D counter grid that estimates item frequency in a stream and never under-counts.' },
+        { term: 'Cuckoo Filter', definition: 'A compact fingerprint hash table that tests membership and supports item deletion.' },
+        { term: 'SSTable', definition: 'An immutable sorted data file stored on disk by an LSM-Tree database engine.' }
+      ],
+      pass1: {
+        title: 'Core Function of Probabilistic Data Structures',
+        summary: 'Probabilistic structures discard raw keys and store compact fingerprints. They trade a small bounded error for 100x to 10,000x less RAM.',
+        sections: [
+          {
+            heading: 'Three Core Questions',
+            text: 'A Bloom Filter checks if an item is in a set. HyperLogLog counts unique items in 12 KB of RAM. Count-Min Sketch estimates how often an item appears.'
+          },
+          {
+            heading: 'Bloom Filter Lookup Procedure',
+            steps: [
+              'Initialize a bit array of m bits to 0 and select k hash functions.',
+              'On insert, hash the item k times and set those k bit positions to 1.',
+              'On lookup, hash the item with the same k hash functions.',
+              'If any of the k bits is 0, return definitely absent.',
+              'If all k bits are 1, return probably present and verify against primary storage.'
+            ]
+          },
+          {
+            heading: 'Core Rules',
+            rules: [
+              'A standard Bloom Filter produces zero False Negatives and a small False Positive rate.',
+              'Do not clear a 1 bit to 0 in a standard Bloom Filter because other keys share that bit.',
+              'Never use probabilistic structures as the primary source of truth for billing or access control.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Error Bounds, Deletions, and Distributed Merging',
+        summary: 'Match each sketch to its error direction. Merge local sketches across servers without sending raw event logs.',
+        sections: [
+          {
+            heading: 'Error Guarantees and Deletions',
+            rules: [
+              'Bloom Filter has one-sided error: zero False Negatives and about 1% False Positives at 9.6 bits per key.',
+              'HyperLogLog has two-sided relative error of about 0.81% using 16,384 registers (12 KB in Redis).',
+              'Count-Min Sketch has one-sided error: it never under-counts and bounds over-counting with the minimum of d rows.',
+              'Use a Cuckoo Filter instead of a Bloom Filter when the set requires fast item deletion.',
+              'Monitor Bloom Filter bit density and keep it at or below 50% ones to prevent saturation.'
+            ]
+          },
+          {
+            heading: 'Distributed Top-K Heavy-Hitter Procedure',
+            steps: [
+              'Maintain one Count-Min Sketch and one size-K Min-Heap on each edge server.',
+              'On each event, increment the key in the local Count-Min Sketch.',
+              'Read the minimum cell across all d rows as the frequency estimate.',
+              'Update the Min-Heap if the estimate exceeds the smallest value in the heap.',
+              'Add all server sketches element-wise to compute global frequencies.'
+            ]
+          },
+          {
+            heading: 'Distributed Sketch Merging',
+            rules: [
+              'Merge two identical Bloom Filters with a bitwise OR operation.',
+              'Merge two identical HyperLogLogs with an element-wise MAX operation (Redis PFMERGE).',
+              'Merge two identical Count-Min Sketches with an element-wise ADD operation.',
+              'Attach a Bloom Filter to each database SSTable to skip about 99% of missing-key disk reads.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Sizing and Selection Procedure',
+        summary: 'State the memory savings with exact numbers, pick the right sketch for the query, and specify the fallback path.',
+        sections: [
+          {
+            heading: 'Whiteboard Sizing Checklist',
+            steps: [
+              'Estimate total items n and choose the target False Positive rate p (typically 1%).',
+              'Size a 1% Bloom Filter at 10 bits (1.25 bytes) per item and k = 7 hashes.',
+              'Add 4.8 bits per item for each 10x reduction in False Positive rate.',
+              'Size each HyperLogLog metric at 12 KB fixed RAM regardless of unique user count.',
+              'Pair a Count-Min Sketch with a Min-Heap when the prompt asks for Top-K key names.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the penetration fix: "Put a Bloom Filter in front of Redis and cache short-TTL nulls for the 1% False Positives."',
+              'State the cardinality fix: "Store one daily 12 KB HyperLogLog per page and run PFMERGE for 7-day or 30-day unique counts."',
+              'State the deletion plan: "Use a Cuckoo Filter or rebuild the Bloom Filter asynchronously when items are deleted."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Cache Locality, Static Filters, and Composition Limits',
+        summary: 'Optimize memory bandwidth with cache-line filters and static encodings. Avoid algebraic operations that amplify sketch error.',
+        sections: [
+          {
+            heading: 'Hardware-Friendly Filter Designs',
+            rules: [
+              'Use Blocked Bloom Filters so all k bit probes stay inside one 64-byte CPU cache line.',
+              'Use Xor Filters or Ribbon Filters on immutable SSTable files to cut filter RAM by about 30%.',
+              'Use tiered False Positive rates in LSM-Trees and disable filters on the bottom level where most keys live.',
+              'Use HyperLogLog++ with 64-bit hashes and sparse encoding to avoid wasting 12 KB on small counters.'
+            ]
+          },
+          {
+            heading: 'When Not to Use These Sketches',
+            rules: [
+              'Do not intersect two HyperLogLogs with |A| + |B| - |A union B| when the overlap is small.',
+              'Use Apache DataSketches Theta Sketches or Roaring Bitmaps for accurate set intersections.',
+              'Do not deploy a fixed Bloom Filter without capacity alerts; an overfilled filter silently fails open.'
+            ]
+          }
+        ]
+      }
+    }
   }
 };

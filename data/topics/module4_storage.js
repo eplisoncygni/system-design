@@ -514,7 +514,126 @@ for (const sstable of sstablesNewestToOldest) {
         correctIndex: 1,
         explanation: 'Leveled Compaction enforces non-overlapping key ranges per level (L1+), keeping space amplification around ~1.1x while rewriting data more frequently across levels.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Storage Engine', definition: 'Database software that organizes and reads data bytes on disk.' },
+        { term: 'B-Tree (B+Tree)', definition: 'A balanced tree that stores sorted keys in fixed-size disk pages.' },
+        { term: 'LSM-Tree', definition: 'A log-structured engine that buffers writes in memory and flushes sorted files.' },
+        { term: 'WAL (Write-Ahead Log)', definition: 'An append-only disk log that records mutations before memory or page updates.' },
+        { term: 'MemTable', definition: 'A sorted in-memory tree that holds recent writes before a disk flush.' },
+        { term: 'SSTable', definition: 'An immutable, sorted disk file created when a MemTable flushes.' },
+        { term: 'Bloom Filter', definition: 'A compact bit array that tells if a key is absent from an SSTable.' },
+        { term: 'Compaction', definition: 'A background process that merges SSTables and removes old or deleted keys.' }
+      ],
+      pass1: {
+        title: 'Core Function of B-Trees and LSM-Trees',
+        summary: 'A storage engine organizes data on disk. B-Trees update pages in place for fast reads. LSM-Trees append sequentially for fast writes.',
+        sections: [
+          {
+            heading: 'How Both Engines Work',
+            text: 'Disk drives read and write sequential bytes faster than random locations. A B-Tree keeps sorted data in fixed 4 KB to 16 KB pages. An LSM-Tree appends new writes to memory and merges sorted files later.'
+          },
+          {
+            heading: 'LSM-Tree Write and Read Procedure',
+            steps: [
+              'The engine appends the write to the WAL on disk for crash safety.',
+              'The engine inserts the key and value into the in-memory MemTable.',
+              'When the MemTable fills, the engine flushes it as an immutable SSTable.',
+              'On a read, the engine checks the MemTable first.',
+              'If the key is absent, the engine checks each SSTable from newest to oldest.',
+              'A background compaction thread merges SSTables and removes duplicate keys.'
+            ]
+          },
+          {
+            heading: 'Core Limits',
+            rules: [
+              'A B-Tree lookup reads only 3 to 4 pages because each page holds hundreds of pointers.',
+              'A B-Tree splits a full leaf page into two pages during an insert.',
+              'An LSM-Tree marks a deleted key with a tombstone record instead of erasing the file.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Compaction, Bloom Filters, and Amplification Tradeoffs',
+        summary: 'Storage engines trade read speed, write speed, and disk space. Select the compaction policy and filters that match your workload.',
+        sections: [
+          {
+            heading: 'Speeding Up LSM-Tree Reads',
+            steps: [
+              'Check the Bloom Filter for an SSTable before reading the disk.',
+              'Skip the SSTable immediately when the Bloom Filter reports the key is absent.',
+              'Use the in-memory sparse index to locate the exact compressed block on disk.',
+              'Read the block and return the newest value or null for a tombstone.'
+            ]
+          },
+          {
+            heading: 'Compaction Strategy Selection',
+            rules: [
+              'Use Size-Tiered Compaction for write-heavy ingest. Accept up to 50% extra free disk space for merges.',
+              'Use Leveled Compaction for lower disk usage (~1.1x) and faster reads. Accept 10x to 30x write amplification.',
+              'Monitor tombstone counts in LSM-Trees. Heavy deletes slow range scans until compaction removes them.'
+            ]
+          },
+          {
+            heading: 'Production Hazards',
+            rules: [
+              'Do not use random UUIDv4 primary keys in a clustered B+Tree. Random inserts cause constant page splits.',
+              'Use time-ordered keys such as UUIDv7 or auto-increment integers for sequential B+Tree appends.',
+              'Throttle background compaction I/O so it does not starve foreground reads and writes.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Selection and Sizing Procedure',
+        summary: 'Match the storage engine to the read-to-write ratio. Verify tree height, Bloom Filter RAM, and compaction disk headroom.',
+        sections: [
+          {
+            heading: 'Whiteboard Sizing Checklist',
+            steps: [
+              'Measure the read-to-write ratio and latency target for the workload.',
+              'Choose a B+Tree for read-heavy OLTP with strict locks and predictable p99 latency.',
+              'Choose an LSM-Tree for high-ingest write streams such as telemetry or chat logs.',
+              'Size Bloom Filter RAM at 10 bits per key for a 1% false-positive rate.',
+              'Reserve 15% free disk for Leveled Compaction or 50% for Size-Tiered Compaction.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the RUM tradeoff: "Reducing write amplification increases read or space amplification."',
+              'State crash safety: "Both B-Trees and LSM-Trees replay the WAL after a crash."',
+              'State the queue anti-pattern: "Do not build a delete-heavy FIFO queue on an LSM-Tree."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'SSD Physics, Write Stalls, and Hybrid Engines',
+        summary: 'At high scale, hardware flash behavior multiplies engine write amplification. Control compaction stalls and memory buffering directly.',
+        sections: [
+          {
+            heading: 'Hardware and I/O Control',
+            rules: [
+              'NVMe SSDs run an internal log-structured Flash Translation Layer that multiplies database write amplification.',
+              'Use Key-Value separation (such as WiscKey or Titan) for values over 1 KB to avoid rewriting values during compaction.',
+              'Use Direct I/O (O_DIRECT) with a managed block cache to prevent OS double-buffering and flush stalls.'
+            ]
+          },
+          {
+            heading: 'Preventing Compaction Write Stalls',
+            rules: [
+              'When L0 SSTables pile up faster than compaction drains them, RocksDB throttles foreground writes.',
+              'Place the WAL on a separate NVMe volume when compaction saturates disk bandwidth.',
+              'Use Time-Window Compaction for TTL-expired metrics so expired SSTables delete with zero compaction.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'indexing-query-plans': {
@@ -1035,7 +1154,128 @@ CREATE INDEX idx_orders_user_status_created
         correctIndex: 1,
         explanation: 'The B-Tree stores raw `email` values, not `LOWER(email)`. Wrapping the column in a function breaks index usage unless you index the expression itself.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Index', definition: 'A sorted copy of selected columns that points to full table rows.' },
+        { term: 'Clustered Index', definition: 'An index that stores the actual table rows inside its leaf pages.' },
+        { term: 'Secondary Index', definition: 'A separate index that points to the primary key or heap row location.' },
+        { term: 'Composite Index', definition: 'One index built across two or more columns in a fixed order.' },
+        { term: 'Covering Index', definition: 'An index that contains every column a query needs so heap reads stop.' },
+        { term: 'Query Plan', definition: 'The sequence of scans and joins the database optimizer chooses to run SQL.' },
+        { term: 'Partial Index', definition: 'An index that includes only rows matching a WHERE filter condition.' },
+        { term: 'BRIN Index', definition: 'A compact index storing only minimum and maximum values per disk block range.' }
+      ],
+      pass1: {
+        title: 'Core Function of Database Indexes',
+        summary: 'An index replaces slow full-table scans with fast sorted lookups. Every extra index increases write work and memory use.',
+        sections: [
+          {
+            heading: 'Why You Use an Index',
+            text: 'Without an index, the database reads every row in the table to find matches. An index keeps key values sorted in a B-Tree so lookups finish in milliseconds.'
+          },
+          {
+            heading: 'Basic Index Lookup Procedure',
+            steps: [
+              'The database receives a query with a WHERE filter.',
+              'The optimizer checks if an index matches the filter column.',
+              'The engine traverses the index tree to find matching row pointers.',
+              'The engine fetches the full rows from the table heap or clustered index.',
+              'The engine returns the matching rows to the client.'
+            ]
+          },
+          {
+            heading: 'Core Limits',
+            rules: [
+              'Every INSERT, UPDATE, or DELETE must also update every index on the table.',
+              'Low-cardinality columns such as booleans rarely benefit from a full B-Tree index.',
+              'A table can have only one Clustered Index, but many Secondary Indexes.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Composite Ordering, Covering Scans, and Query Plans',
+        summary: 'Order composite index columns carefully to avoid sorts and heap reads. Use EXPLAIN ANALYZE to verify the actual plan.',
+        sections: [
+          {
+            heading: 'Composite Index Column Ordering (ESR Rule)',
+            steps: [
+              'Place Equality filter columns (=) first in the index definition.',
+              'Place Sort columns (ORDER BY) next to avoid an in-memory sort step.',
+              'Place Range filter columns (<, >, BETWEEN) last in the index key.',
+              'Add extra SELECT columns with INCLUDE to create a Covering Index.'
+            ]
+          },
+          {
+            heading: 'Query Plan and Join Selection',
+            rules: [
+              'Use Nested Loop Join when the outer result set is small and the inner table has an index.',
+              'Use Hash Join for large unindexed equality joins that fit in work_mem.',
+              'Use Sort-Merge Join for large pre-sorted datasets or range merges.',
+              'Do not wrap an indexed column in a function such as LOWER(email) unless you create an expression index.'
+            ]
+          },
+          {
+            heading: 'Specialized Index Types',
+            rules: [
+              'Use GIN indexes for JSONB fields, arrays, and full-text tokens.',
+              'Use GiST indexes for geospatial coordinates and range overlaps.',
+              'Use a Partial Index when queries target a rare subset such as status = FAILED.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Query Optimization Procedure',
+        summary: 'Diagnose slow SQL systematically using EXPLAIN ANALYZE. Design the minimal composite or covering index that eliminates bottlenecks.',
+        sections: [
+          {
+            heading: 'Whiteboard Debugging Steps',
+            steps: [
+              'Run EXPLAIN (ANALYZE, BUFFERS) to compare estimated rows against actual rows.',
+              'Identify sequential scans, expensive disk sorts, or high random heap reads.',
+              'Verify that all WHERE predicates are sargable and match the leftmost index prefix.',
+              'Add a Covering Index with INCLUDE columns for hot read endpoints.',
+              'Replace deep OFFSET pagination with Keyset pagination using (created_at, id).'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the write cost: "Each new index slows writes and consumes buffer pool RAM."',
+              'State the pagination fix: "Keyset pagination stays O(log N), while OFFSET scans O(N) discarded rows."',
+              'State the MVCC limit: "COUNT(*) scans an index because transactions see different snapshots."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Zero-Downtime Indexing and Bloat Control',
+        summary: 'At large scale, index maintenance can lock production traffic or exhaust disk IOPS. Build indexes safely and prune unused ones.',
+        sections: [
+          {
+            heading: 'Safe Production Index Creation',
+            steps: [
+              'Run CREATE INDEX CONCURRENTLY in PostgreSQL so writes do not block.',
+              'Monitor read-replica lag because index builds generate heavy WAL traffic.',
+              'Verify no long-running transaction blocks the second scan phase.',
+              'Confirm the index is valid before deploying queries that depend on it.'
+            ]
+          },
+          {
+            heading: 'Memory Efficiency and HOT Updates',
+            rules: [
+              'Use a BRIN index on multi-billion-row append-only timestamp tables to cut index size by 1,000x.',
+              'Keep autovacuum healthy so the Visibility Map stays current for Postgres Index-Only Scans.',
+              'Audit pg_stat_user_indexes across primary and replicas and drop unused or duplicate prefix indexes.',
+              'Avoid indexing frequently mutated columns so PostgreSQL can use Heap-Only Tuple (HOT) updates.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'relational-sql': {
@@ -1541,7 +1781,120 @@ COMMIT; -- Both succeed durably, or ROLLBACK leaves both untouched.`,
         correctIndex: 1,
         explanation: 'Because `autovacuum` cannot remove dead row versions that might still be visible to an old open transaction, long-running or idle-in-transaction sessions cause runaway table bloat.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'ACID', definition: 'Four transaction guarantees: Atomicity, Consistency, Isolation, and Durability.' },
+        { term: 'Normalization', definition: 'Structuring tables so each fact lives in one place with foreign-key references.' },
+        { term: 'Denormalization', definition: 'Copying selected fields across tables to reduce joins on read-heavy queries.' },
+        { term: 'MVCC', definition: 'Multi-Version Concurrency Control that keeps row versions so readers do not block writers.' },
+        { term: 'Isolation Level', definition: 'A rule defining what concurrent transactions can see from each other.' },
+        { term: 'Write Skew', definition: 'A race where two transactions read overlapping state and update different rows.' },
+        { term: 'Connection Pooler', definition: 'A proxy such as PgBouncer that multiplexes many client sockets onto few database connections.' }
+      ],
+      pass1: {
+        title: 'Core Function of Relational Databases',
+        summary: 'Relational databases store structured data in linked tables. They enforce ACID transactions so concurrent changes stay accurate.',
+        sections: [
+          {
+            heading: 'Why You Use Relational SQL',
+            text: 'Relational databases store each fact once in normalized tables connected by foreign keys. Declarative SQL lets you join tables while the optimizer selects the execution plan.'
+          },
+          {
+            heading: 'Atomic Transfer Procedure',
+            steps: [
+              'Start a transaction with BEGIN.',
+              'Lock both account rows in ascending ID order using FOR UPDATE.',
+              'Deduct the amount from the source account if the balance is sufficient.',
+              'Add the amount to the destination account.',
+              'Run COMMIT so both updates persist together, or ROLLBACK on failure.'
+            ]
+          },
+          {
+            heading: 'Core ACID Properties',
+            rules: [
+              'Atomicity guarantees all operations in a transaction succeed together or roll back.',
+              'Isolation prevents concurrent transactions from corrupting each other.',
+              'Durability ensures committed data survives crashes via the WAL.',
+              'Application invariants and database constraints together maintain data consistency.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'MVCC, Isolation Levels, and Concurrency Control',
+        summary: 'Weak isolation levels improve speed but allow subtle race conditions. Select locks or higher isolation for critical invariants.',
+        sections: [
+          {
+            heading: 'Preventing Lost Updates and Write Skew',
+            rules: [
+              'Use Read Committed for general CRUD, paired with atomic SQL updates on hot counters.',
+              'Use Snapshot Isolation (Repeatable Read) for consistent multi-query reports without read locks.',
+              'Use Pessimistic Locking (SELECT ... FOR UPDATE) for high-contention rows such as account balances.',
+              'Use Optimistic Concurrency Control (WHERE version = old_version) for low-contention edits with user think-time.',
+              'Use Serializable isolation (SSI) or Postgres Exclusion Constraints to prevent Write Skew and Phantoms.'
+            ]
+          },
+          {
+            heading: 'Operational Best Practices',
+            steps: [
+              'Place PgBouncer or RDS Proxy in front of PostgreSQL to cap active connections.',
+              'Fix N+1 query loops with SQL JOINs or batched IN queries.',
+              'Never call external HTTP APIs while holding an open database transaction.',
+              'Acquire multi-row locks in deterministic ascending ID order to prevent deadlocks.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Modeling and Concurrency Procedure',
+        summary: 'Default to relational SQL for structured state. Specify normalization choices, locking strategy, and connection pooling clearly.',
+        sections: [
+          {
+            heading: 'Whiteboard Design Steps',
+            steps: [
+              'Model core entities in Third Normal Form (3NF) with foreign keys and unique constraints.',
+              'Denormalize only proven read bottlenecks or immutable historical fields such as unit_price_at_purchase.',
+              'Identify critical invariants such as balance >= 0 or no double-booked rooms.',
+              'Choose atomic updates, FOR UPDATE, OCC, or Exclusion Constraints to enforce each invariant.',
+              'Size the connection pool to 2x to 4x database CPU cores using Little’s Law.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the isolation gap: "Snapshot Isolation stops Read Skew, but it does not stop Write Skew."',
+              'State the pooling rule: "Adding more direct Postgres connections under high CPU worsens lock contention."',
+              'State the hybrid option: "PostgreSQL JSONB with GIN indexes handles semi-structured attributes without a second database."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Scaling SQL, Vacuum Health, and Zero-Downtime Migrations',
+        summary: 'Scale relational databases step by step before sharding. Protect MVCC vacuum health and run online schema changes safely.',
+        sections: [
+          {
+            heading: 'The Relational Scaling Ladder',
+            steps: [
+              'Tune queries, add covering indexes, and deploy transaction connection pooling first.',
+              'Scale vertically and add asynchronous read replicas for read-heavy endpoints.',
+              'Partition multi-billion-row tables by time or tenant so active indexes fit in RAM.',
+              'Introduce application sharding, Vitess, Citus, or Distributed SQL only when single-primary writes saturate.'
+            ]
+          },
+          {
+            heading: 'MVCC Operations and Online DDL',
+            rules: [
+              'Kill long idle-in-transaction sessions so autovacuum reclaims dead tuples and prevents XID wraparound.',
+              'Use Expand-and-Contract for column renames: add the new column, dual-write, backfill, then drop the old column.',
+              'Add NOT NULL constraints with NOT VALID followed by VALIDATE CONSTRAINT to avoid blocking writes.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'nosql-models': {
@@ -2062,7 +2415,117 @@ CREATE TABLE messages_by_channel (
         correctIndex: 1,
         explanation: 'Although GSI updates are asynchronous, their internal replication buffer is bounded; if a GSI cannot keep up with base-table writes, DynamoDB throttles base-table writes to prevent unbounded lag.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Key-Value Store', definition: 'A database that stores opaque values indexed by a single primary key.' },
+        { term: 'Document Database', definition: 'A database that stores self-contained JSON or BSON hierarchical records.' },
+        { term: 'Wide-Column Store', definition: 'A distributed LSM-Tree store organized by partition key and sorted clustering columns.' },
+        { term: 'Graph Database', definition: 'A database storing vertices and edges with direct pointers for multi-hop traversals.' },
+        { term: 'Partition Key', definition: 'The key hashed to choose which server shard stores a record.' },
+        { term: 'Clustering Key', definition: 'The key that defines the physical sort order of rows inside a partition.' },
+        { term: 'GSI (Global Secondary Index)', definition: 'An asynchronously updated secondary index partitioned independently from the base table.' },
+        { term: 'Write Sharding', definition: 'Appending a random suffix to a hot partition key to spread writes across shards.' }
+      ],
+      pass1: {
+        title: 'Core Function of the Four NoSQL Models',
+        summary: 'NoSQL databases trade ad-hoc relational joins for flexible schemas, horizontal write scale, or fast multi-hop traversals.',
+        sections: [
+          {
+            heading: 'Choosing the Right Model',
+            text: 'Relational databases model entities first and support any join later. NoSQL stores model around known query patterns so reads finish in one disk seek or one shard hop.'
+          },
+          {
+            heading: 'Query-First Design Procedure',
+            steps: [
+              'List every read and write query your application must run.',
+              'Choose Key-Value for O(1) lookups by ID such as sessions or carts.',
+              'Choose Document for self-contained one-to-many trees such as product catalogs.',
+              'Choose Wide-Column for massive time-ordered write streams such as chat or telemetry.',
+              'Choose Graph for 3-hop to 6-hop relationship traversals such as fraud rings.'
+            ]
+          },
+          {
+            heading: 'Core Limits',
+            rules: [
+              'Document databases struggle with many-to-many updates spread across thousands of records.',
+              'Wide-Column stores do not support runtime SQL joins.',
+              'Schema-on-Read gives write flexibility but moves validation work into application code.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Partition Key Design and Secondary Index Control',
+        summary: 'Even a 100-node cluster fails if one partition receives most traffic. Design high-cardinality, bounded partition keys.',
+        sections: [
+          {
+            heading: 'Safe Partition Key Rules',
+            rules: [
+              'Never use a low-cardinality field such as date or status alone as a partition key.',
+              'Combine entity ID with a time bucket such as (channel_id, 2026-12) to cap partition size under 100 MB.',
+              'Order clustering keys to match the query sort order such as message_id DESC.',
+              'Never run full-cluster Scan or ALLOW FILTERING queries in production.'
+            ]
+          },
+          {
+            heading: 'Handling Secondary Access Patterns',
+            steps: [
+              'Duplicate data into a second query-specific table when you need another lookup path.',
+              'Use a DynamoDB Sparse GSI to index only rare states such as PENDING orders.',
+              'Co-locate parent and child items under one Partition Key in Single-Table Design for single-hop reads.',
+              'Use index-free adjacency in Graph databases so each hop takes O(1) pointer time.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview NoSQL Justification and Sizing Procedure',
+        summary: 'Never pick NoSQL just because data is large. State the exact bottleneck, partition key, and hot-key mitigation.',
+        sections: [
+          {
+            heading: 'Whiteboard Modeling Steps',
+            steps: [
+              'Justify why a single relational primary does not fit the workload.',
+              'Write out the exact Partition Key and Clustering Key for each access pattern.',
+              'Calculate daily data growth per partition to verify the time bucket size.',
+              'Calculate peak WCUs or write IOPS and check per-partition throughput limits.',
+              'State the consistency setting such as LOCAL_QUORUM (R + W > N).'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the model boundary: "Orders need SQL ACID; polymorphic product specs fit Document or JSONB."',
+              'State the hot-write fix: "Salt hot partition keys into N shards and scatter-gather on read."',
+              'State the hot-read fix: "Absorb celebrity read spikes in Redis or CDN before Cassandra."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Polyglot Discipline and Distributed NoSQL Hazards',
+        summary: 'Every extra database adds operational cost and sync complexity. Manage GSI back-pressure and graph sharding limits carefully.',
+        sections: [
+          {
+            heading: 'Production Pitfalls at Scale',
+            rules: [
+              'In DynamoDB, an under-provisioned GSI applies back-pressure and throttles writes on the base table.',
+              'In Cassandra, Lightweight Transactions use Paxos and add 4x network round-trips.',
+              'Large social graphs with celebrity nodes are hard to shard across machines due to cross-network edge cuts.'
+            ]
+          },
+          {
+            heading: 'When Not to Add a NoSQL Database',
+            rules: [
+              'Do not add a second database when PostgreSQL read replicas or JSONB already meet your SLA.',
+              'Use CDC streams to synchronize polyglot stores instead of application-level dual writes.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'oltp-vs-olap': {
@@ -2572,7 +3035,117 @@ GROUP BY country; -- ClickHouse / BigQuery: ~200 ms (reads only 2 compressed col
         correctIndex: 1,
         explanation: 'ClickHouse and Apache Pinot are purpose-built for high-QPS, sub-100ms user-facing real-time OLAP directly off Kafka streams.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'OLTP', definition: 'Online Transaction Processing for fast, single-row user reads and writes.' },
+        { term: 'OLAP', definition: 'Online Analytical Processing for scanning millions of rows to compute aggregates.' },
+        { term: 'Columnar Storage', definition: 'A disk layout that stores each table column together in its own compressed block.' },
+        { term: 'RLE (Run-Length Encoding)', definition: 'Compression that replaces repeated consecutive values with one value-and-count pair.' },
+        { term: 'Star Schema', definition: 'An analytical model with one central Fact Table linked to smaller Dimension Tables.' },
+        { term: 'Apache Parquet', definition: 'An open columnar file format storing compressed column chunks with min-max statistics.' },
+        { term: 'Open Table Format', definition: 'A metadata layer such as Iceberg or Delta Lake adding ACID transactions over Parquet files.' },
+        { term: 'Materialized View', definition: 'A pre-computed analytical rollup updated incrementally as new data arrives.' }
+      ],
+      pass1: {
+        title: 'Core Function of OLTP and OLAP Storage',
+        summary: 'Row storage serves fast single-record transactions. Column storage serves fast multi-million-row analytical aggregations.',
+        sections: [
+          {
+            heading: 'Why OLTP and OLAP Stay Separate',
+            text: 'An OLTP query fetches one order in milliseconds. An OLAP query sums revenue across 500 million orders. Running heavy analytics on your OLTP database slows down live user traffic.'
+          },
+          {
+            heading: 'Columnar Analytical Read Procedure',
+            steps: [
+              'The user runs an aggregate query touching only 2 of 100 columns.',
+              'The columnar engine reads only those 2 column files from disk.',
+              'The engine skips row groups outside the date range using min-max statistics.',
+              'The engine decompresses and sums the values in memory.',
+              'The engine returns the aggregated result in milliseconds.'
+            ]
+          },
+          {
+            heading: 'Core Limits',
+            rules: [
+              'Row storage reads all 100 columns of a row even when a query needs only 2.',
+              'Columnar engines are slow at single-row updates because one row spans many column files.',
+              'Copy OLTP data into a separate warehouse via ETL or CDC to protect live traffic.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Compression, Sort Keys, and Vectorized Execution',
+        summary: 'Columnar databases achieve 10x to 100x speedups through column pruning, sorting, compression, and CPU SIMD processing.',
+        sections: [
+          {
+            heading: 'Column Compression Techniques',
+            rules: [
+              'Dictionary Encoding replaces repeated strings with small integer IDs.',
+              'Run-Length Encoding compresses consecutive identical values into one (value, count) pair.',
+              'Bitmap Indexing lets the CPU filter low-cardinality columns with fast bitwise AND operations.',
+              'Late Materialization filters column bitmaps first and reads payload columns only for matching rows.'
+            ]
+          },
+          {
+            heading: 'Safe Ingestion and Modeling Rules',
+            steps: [
+              'Organize warehouse tables into a Star Schema with Fact and Dimension tables.',
+              'Batch columnar writes into 10,000 to 100,000 rows instead of single-row INSERTs.',
+              'Choose a physical sort key matching the primary filter columns such as (tenant_id, timestamp).',
+              'Add Incremental Materialized Views for dashboards that repeat the same rollup query.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Analytics Architecture Procedure',
+        summary: 'Separate internal BI from user-facing real-time dashboards. Justify partitioning, clustering, and streaming pipelines clearly.',
+        sections: [
+          {
+            heading: 'Whiteboard Design Steps',
+            steps: [
+              'Confirm whether analytics serve internal analysts (low QPS) or live users (high QPS).',
+              'Route OLTP changes via Debezium CDC and Kafka to isolate production databases.',
+              'Select Snowflake, BigQuery, or Iceberg+Trino for internal ad-hoc BI queries.',
+              'Select ClickHouse, Apache Pinot, or Druid for high-QPS user-facing dashboards.',
+              'Define the partition key (DATE) and clustering sort key to prune scanned bytes.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the replica limit: "A Postgres read replica is still row-oriented and scans 50x slower than ClickHouse."',
+              'State the sort limit: "A table has only one physical sort order; add a Materialized View for alternate filters."',
+              'State the Lakehouse benefit: "Iceberg adds ACID commits and schema evolution to cheap S3 Parquet files."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Disaggregated Compute, HTAP, and Scan Cost Control',
+        summary: 'At cloud scale, unpartitioned analytical queries create massive compute bills. Enforce partition filters and match engine cost to QPS.',
+        sections: [
+          {
+            heading: 'Cloud OLAP Cost Controls',
+            rules: [
+              'Enforce require_partition_filter on large tables so queries never scan full multi-year history.',
+              'Ban SELECT * in production dashboards to preserve columnar I/O pruning.',
+              'Separate object storage (S3/GCS) from elastic stateless compute workers to scale both independently.'
+            ]
+          },
+          {
+            heading: 'HTAP and Real-Time Tradeoffs',
+            rules: [
+              'Use HTAP engines such as TiDB TiFlash only when zero-ETL analytical freshness is mandatory.',
+              'Even in HTAP systems, isolate analytical replicas onto dedicated compute nodes to protect OLTP p99 latency.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'object-blob-storage': {
@@ -3077,7 +3650,119 @@ const uploadUrl = await getSignedUrl(s3Client, command, { expiresIn: 300 });
         correctIndex: 1,
         explanation: '`HeadObject` + `PutObject` has a classic check-then-act race condition. `If-None-Match: *` provides atomic compare-and-swap directly inside S3.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Object Storage', definition: 'A flat HTTP key-value store for immutable binary files and metadata.' },
+        { term: 'Presigned URL', definition: 'A short-lived, signed URL that grants direct client upload or download access.' },
+        { term: 'Multipart Upload', definition: 'An upload method that splits a large file into parallel, resumable chunks.' },
+        { term: 'Erasure Coding', definition: 'Math that splits objects into data and parity shards for high durability.' },
+        { term: 'Conditional Write', definition: 'An atomic S3 write guarded by If-None-Match or If-Match headers.' },
+        { term: 'Lifecycle Policy', definition: 'An automated rule that moves cold objects to cheaper tiers or deletes expired parts.' },
+        { term: 'VPC Gateway Endpoint', definition: 'A free private network route from cloud servers directly to object storage.' }
+      ],
+      pass1: {
+        title: 'Core Function of Object Storage',
+        summary: 'Object storage holds unlimited immutable binary files at low cost. Databases store only lightweight metadata and object keys.',
+        sections: [
+          {
+            heading: 'Why You Use Object Storage',
+            text: 'Storing photos or videos in a SQL database wastes expensive SSD space and evicts hot rows from RAM. Object storage (S3, GCS) stores blobs cheaply with 11-nines durability.'
+          },
+          {
+            heading: 'Direct Presigned Upload Procedure',
+            steps: [
+              'The client sends file metadata to the API server.',
+              'The API server checks user permissions and saves a PENDING metadata row.',
+              'The API server generates a short-lived Presigned URL for one exact key.',
+              'The client uploads the binary file directly to Object Storage.',
+              'Object Storage sends an event to SQS so a worker marks the file READY.'
+            ]
+          },
+          {
+            heading: 'Core Limits',
+            rules: [
+              'Objects are immutable. You cannot overwrite 10 bytes inside an existing object.',
+              'Block Storage (EBS) serves databases; File Storage (NFS) serves shared directories; Object Storage serves blobs.',
+              'Amazon S3 provides strong read-after-write consistency for all PUT, DELETE, and LIST calls.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Multipart Uploads, Security, and Erasure Coding',
+        summary: 'Use Multipart Uploads for large files, isolate untrusted user content, and rely on Erasure Coding for durability.',
+        sections: [
+          {
+            heading: 'Multipart Upload Procedure',
+            steps: [
+              'Call CreateMultipartUpload to receive an uploadId.',
+              'Split the file into 5 MB to 100 MB chunks on the client.',
+              'Upload 4 to 8 chunks in parallel using presigned part URLs.',
+              'Retry only failed chunks if the mobile network drops.',
+              'Call CompleteMultipartUpload with all part ETags to publish one atomic object.'
+            ]
+          },
+          {
+            heading: 'Security and Durability Rules',
+            rules: [
+              'Bind Content-Length and Content-Type in the Presigned URL or POST Policy to block oversized uploads.',
+              'Keep S3 buckets private and grant CDN read access via Origin Access Control (OAC).',
+              'Serve untrusted user uploads from a separate sandbox domain to prevent XSS cookie theft.',
+              'Enable an AbortIncompleteMultipartUpload lifecycle rule so abandoned chunks do not accumulate charges.',
+              'Reed-Solomon Erasure Coding achieves 11-nines durability at ~1.4x overhead instead of 3x replication.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Binary Storage Design Procedure',
+        summary: 'Keep binary payloads off API servers and databases. Size daily upload bandwidth, storage growth, and CDN offload clearly.',
+        sections: [
+          {
+            heading: 'Whiteboard Design Steps',
+            steps: [
+              'Separate metadata storage (SQL/NoSQL) from binary blob storage (S3/GCS).',
+              'Use Presigned URLs and Multipart Upload for all client file uploads.',
+              'Trigger async virus scanning and transcoding from S3 Event Notifications via SQS.',
+              'Place a CDN in front of S3 to absorb 95%+ of read traffic.',
+              'Calculate daily TB uploaded, annual PB stored, and lifecycle tier savings.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the API offload: "Direct-to-S3 uploads remove 100% of binary bandwidth from API servers."',
+              'State the small-file hazard: "Pack millions of tiny blobs into larger bundles to cut per-request API fees."',
+              'State the prefix limit: "S3 supports 3,500 PUTs and 5,500 GETs per second per partitioned prefix."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Egress Economics, Deduplication, and S3-Native Coordination',
+        summary: 'At petabyte scale, network egress and NAT fees dominate cloud bills. Use Content-Addressable Storage and Conditional Writes.',
+        sections: [
+          {
+            heading: 'Cloud Network and Storage Economics',
+            rules: [
+              'Route private VPC traffic to S3 through a free VPC Gateway Endpoint instead of paid NAT Gateways.',
+              'Serve public downloads through a CDN or zero-egress store to avoid $0.09/GB internet egress fees.',
+              'Transition cold objects to Infrequent Access or Glacier after 30 to 90 days using Lifecycle Policies.'
+            ]
+          },
+          {
+            heading: 'Advanced Object-Store Patterns',
+            rules: [
+              'Key immutable blobs by SHA-256 hash (Content-Addressable Storage) for global deduplication and permanent CDN caching.',
+              'Use S3 Conditional Writes (If-None-Match: *) for atomic lock-free manifest commits without ZooKeeper.',
+              'Modern systems such as WarpStream and SlateDB use S3 as durable primary storage to avoid cross-AZ replication costs.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'search-engines': {
@@ -3592,7 +4277,119 @@ Term Dictionary (Sorted FST)  ->  Posting Lists (Sorted Doc IDs)
         correctIndex: 1,
         explanation: 'Lexical BM25 and semantic HNSW cover each other’s blind spots, and RRF combines rank positions robustly across incompatible score distributions.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Inverted Index', definition: 'A dictionary mapping each normalized word token to a sorted list of document IDs.' },
+        { term: 'Posting List', definition: 'A compressed, sorted list of document IDs and word positions containing one term.' },
+        { term: 'Analyzer', definition: 'A text pipeline that tokenizes, lowercases, stems, and filters words before indexing.' },
+        { term: 'BM25', definition: 'A relevance formula combining term frequency, term rarity, and document length.' },
+        { term: 'Lucene Segment', definition: 'An immutable inverted-index file refreshed periodically for Near-Real-Time search.' },
+        { term: 'Index Alias', definition: 'A virtual pointer name that lets applications switch physical indexes atomically.' },
+        { term: 'HNSW', definition: 'A graph index for fast Approximate Nearest Neighbor search over dense vector embeddings.' },
+        { term: 'RRF (Reciprocal Rank Fusion)', definition: 'A rank-merging formula that combines keyword and vector search results.' }
+      ],
+      pass1: {
+        title: 'Core Function of Full-Text Search Engines',
+        summary: 'Search engines use Inverted Indexes to find matching words in milliseconds and rank results by relevance.',
+        sections: [
+          {
+            heading: 'Why SQL LIKE Fails at Scale',
+            text: 'A leading wildcard query such as LIKE "%shoes%" cannot use a B-Tree index and scans the entire table. An Inverted Index maps each word directly to matching document IDs.'
+          },
+          {
+            heading: 'Basic Search Query Procedure',
+            steps: [
+              'The analyzer lowercases and stems the query words into normalized tokens.',
+              'The engine looks up each token in the in-memory term dictionary.',
+              'The engine intersects the sorted Posting Lists to find matching document IDs.',
+              'For exact phrases, the engine verifies adjacent word positions in the Posting Lists.',
+              'BM25 scores each matching document and returns the top results.'
+            ]
+          },
+          {
+            heading: 'Core Limits',
+            rules: [
+              'New writes become searchable only after the periodic Lucene refresh (default 1 second).',
+              'Treat Elasticsearch as a derived search index, never as your primary System of Record.',
+              'BM25 rewards rare words (high IDF) and shorter fields over long documents.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'CDC Sync, Scatter-Gather, and Shard Limits',
+        summary: 'Sync search indexes reliably via CDC instead of dual writes. Size shards properly and avoid deep offset pagination.',
+        sections: [
+          {
+            heading: 'Reliable Indexing Procedure',
+            steps: [
+              'Write the document to the primary OLTP database first.',
+              'Stream the WAL change through Debezium CDC into Kafka.',
+              'Batch 500 events in a search consumer and send them to the _bulk API.',
+              'Use the database primary key as the Elasticsearch _id for idempotent updates.'
+            ]
+          },
+          {
+            heading: 'Distributed Query and Cluster Rules',
+            rules: [
+              'Query-Then-Fetch scatters the search to every shard, merges top IDs, then fetches winning documents.',
+              'Keep each Lucene shard between 10 GB and 50 GB to avoid oversharding heap waste.',
+              'Replace deep from/size pagination with search_after and Point-in-Time (PIT) cursors.',
+              'Disable dynamic mapping on untrusted JSON objects to prevent cluster metadata explosion.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Search Sizing and Migration Procedure',
+        summary: 'Size Elasticsearch shards, JVM heap, and OS page cache explicitly. Plan zero-downtime analyzer updates with Index Aliases.',
+        sections: [
+          {
+            heading: 'Whiteboard Sizing Checklist',
+            steps: [
+              'Multiply document count by average JSON size and add 1.5x for index expansion.',
+              'Divide total primary size by 30 GB to choose the primary shard count.',
+              'Add at least 1 replica shard per primary for high availability and read throughput.',
+              'Cap JVM heap at 30 GB to 31 GB to preserve Compressed OOPs.',
+              'Leave at least 50% of server RAM free for the OS filesystem page cache.'
+            ]
+          },
+          {
+            heading: 'Zero-Downtime Reindexing Procedure',
+            steps: [
+              'Point all application reads and writes to an Index Alias.',
+              'Create a new v2 index with the updated analyzer or mapping.',
+              'Backfill historical documents and stream live changes into v2.',
+              'Atomically swap the Index Alias from v1 to v2.'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Hybrid Vector Search, Routing, and Pragmatic Scale',
+        summary: 'Fuse lexical BM25 with semantic vector search for modern retrieval. Use tenant routing and avoid Elasticsearch when Postgres suffices.',
+        sections: [
+          {
+            heading: 'Hybrid Search and Routing',
+            rules: [
+              'Run BM25 for exact SKU codes and names alongside HNSW vector search for semantic intent.',
+              'Merge BM25 and HNSW candidate lists with Reciprocal Rank Fusion (RRF) before optional reranking.',
+              'Use custom shard routing (?routing=tenant_id) so multi-tenant queries hit 1 shard instead of all shards.',
+              'Isolate mega-tenants into dedicated indexes so they do not overload one shard.'
+            ]
+          },
+          {
+            heading: 'Autocomplete and When Not to Use Elasticsearch',
+            rules: [
+              'Serve keystroke autocomplete from a tiny top-queries Trie or FST index, not the main catalog cluster.',
+              'For fewer than 5M to 10M documents with simple search, use PostgreSQL tsvector and GIN instead of Elasticsearch.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'encoding-evolution': {
@@ -4096,6 +4893,116 @@ message UserProfile {
         correctIndex: 1,
         explanation: 'Language-specific serialization formats are fragile across versions, non-portable across languages, and notoriously unsafe (arbitrary class instantiation / RCE).'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Serialization (Encoding)', definition: 'Converting an in-memory object into a flat sequence of bytes for network or disk.' },
+        { term: 'Backward Compatibility', definition: 'The ability of newer code to read data written by older code.' },
+        { term: 'Forward Compatibility', definition: 'The ability of older code to read data written by newer code.' },
+        { term: 'Protocol Buffers (Protobuf)', definition: 'A binary format that identifies fields on the wire by integer tag numbers.' },
+        { term: 'Apache Avro', definition: 'A compact binary format that resolves fields by name using Writer and Reader schemas.' },
+        { term: 'Schema Registry', definition: 'A central service that stores versioned schemas and blocks breaking event changes.' },
+        { term: 'Zero-Copy Format', definition: 'A binary layout such as FlatBuffers read directly from bytes without parsing.' }
+      ],
+      pass1: {
+        title: 'Core Function of Data Encoding and Compatibility',
+        summary: 'Services encode objects into bytes to communicate across languages. Rolling deployments require both backward and forward compatibility.',
+        sections: [
+          {
+            heading: 'Text Versus Binary Formats',
+            text: 'JSON is human-readable text suited for public web APIs, but it repeats field names in every message. Binary formats such as Protobuf and Avro shrink payloads 3x to 10x and parse much faster.'
+          },
+          {
+            heading: 'Rolling Upgrade Compatibility Rules',
+            rules: [
+              'Backward Compatibility lets new v2 servers read data written by old v1 servers.',
+              'Forward Compatibility lets old v1 servers safely ignore new fields written by v2 servers.',
+              'Rolling deployments run v1 and v2 at the same time, so you need both directions.',
+              'Never send language-specific formats such as Java Serializable or Python pickle over a network.'
+            ]
+          },
+          {
+            heading: 'JSON Safety Limits',
+            rules: [
+              'Serialize 64-bit integer IDs as strings in JSON because JavaScript numbers lose precision above 2^53 - 1.',
+              'Avoid sending large binary payloads in JSON because Base64 encoding adds 33% size overhead.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Protobuf and Avro Evolution Rules',
+        summary: 'Protobuf uses numbered field tags; Avro matches field names across schemas. Follow strict additive rules to prevent silent data corruption.',
+        sections: [
+          {
+            heading: 'Safe Protocol Buffers Evolution Steps',
+            steps: [
+              'Add only new optional fields with unused tag numbers.',
+              'Keep the wire type of every existing field unchanged.',
+              'Rename a field name freely because only the tag number travels on the wire.',
+              'Mark every deleted tag number as reserved so nobody reuses it later.'
+            ]
+          },
+          {
+            heading: 'Apache Avro and Dataflow Rules',
+            rules: [
+              'Avro omits field names and tags on the wire, writing only a 5-byte Schema ID header in Kafka.',
+              'Avro resolves differences by matching field names between the Writer Schema and Reader Schema.',
+              'Add default values to new or removed Avro fields to maintain full compatibility.',
+              'Avro works well for Debezium CDC because schemas generate automatically from SQL tables without manual tags.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Format Selection and Governance Procedure',
+        summary: 'Match the encoding format to each system boundary. Explicitly specify Schema Registry compatibility modes for event streams.',
+        sections: [
+          {
+            heading: 'Whiteboard Format Selection Steps',
+            steps: [
+              'Use JSON for external browser and public REST APIs with additive-only changes.',
+              'Use Protobuf over gRPC for high-throughput internal microservice RPCs.',
+              'Use Avro or Protobuf with a Schema Registry for Kafka topics and data lakes.',
+              'Configure the Schema Registry to FULL compatibility so producers and consumers deploy independently.',
+              'Use partial database UPDATEs so old v1 services do not erase unknown v2 fields.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the API rule: "Service APIs need backward compatibility on requests and forward compatibility on responses."',
+              'State the data-lifetime rule: "Database rows outlive code, so full-struct v1 rewrites can erase v2 fields."',
+              'State the tag hazard: "Reusing a deleted Protobuf tag number corrupts historical records silently."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Zero-Copy Formats, CI Gates, and Breaking Type Migrations',
+        summary: 'At enterprise scale, automate compatibility checks in CI/CD. Use Expand-and-Contract for type changes and Zero-Copy formats for extreme latency.',
+        sections: [
+          {
+            heading: 'Automated Schema Governance',
+            rules: [
+              'Run buf breaking in CI pull requests to reject breaking Protobuf changes before merge.',
+              'Enforce FULL_TRANSITIVE compatibility in Confluent Schema Registry across all historical versions.',
+              'Use FlatBuffers or Cap’n Proto when parsing CPU and garbage collection pauses dominate latency.'
+            ]
+          },
+          {
+            heading: 'Expand-and-Contract Type Migration Procedure',
+            steps: [
+              'Add a new field with the new type and a new tag number.',
+              'Dual-write both the old field and the new field from all producers.',
+              'Migrate all downstream consumers to read the new field.',
+              'Stop writing the old field and mark it deprecated.',
+              'Remove the old field and mark its tag number reserved.'
+            ]
+          }
+        ]
+      }
+    }
   }
 };

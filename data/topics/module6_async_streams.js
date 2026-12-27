@@ -572,7 +572,135 @@ async function handleMessage(msg) {
         correctIndex: 2,
         explanation: 'Processing strictly FIFO during an insurmountable backlog means every single message is delivered 400s late (0% meet SLA). Shedding expired work or draining LIFO lets fresh requests succeed within SLA.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Message Queue', definition: 'A durable buffer that stores task messages between producers and workers.' },
+        { term: 'Producer', definition: 'A service that creates and sends messages to the queue.' },
+        { term: 'Consumer', definition: 'A background worker that reads and processes messages from the queue.' },
+        { term: 'ACK (Acknowledgment)', definition: 'A signal from a consumer confirming that the broker can delete a message.' },
+        { term: 'Visibility Timeout', definition: 'The time period during which a broker hides an in-flight message from other consumers.' },
+        { term: 'DLQ (Dead Letter Queue)', definition: 'A separate queue that holds messages after repeated processing failures.' },
+        { term: 'Backpressure', definition: 'A control mechanism that slows producers when consumers cannot keep up.' }
+      ],
+      pass1: {
+        title: 'Core Function of a Message Queue',
+        summary: 'A message queue buffers slow work between services. It absorbs traffic bursts and keeps user requests fast.',
+        sections: [
+          {
+            heading: 'Why You Use a Message Queue',
+            text: 'Web requests require fast responses. Tasks such as email delivery and video encoding take seconds or minutes. A message queue separates request handling from slow background work.'
+          },
+          {
+            heading: 'Basic Queue Procedure',
+            steps: [
+              'The producer validates the user request.',
+              'The producer writes a small job message to the message queue.',
+              'The producer returns a fast success response to the user.',
+              'A consumer pulls the message from the queue.',
+              'The broker hides the message for the visibility timeout.',
+              'The consumer completes the job and sends an ACK.',
+              'The broker deletes the message after it receives the ACK.'
+            ]
+          },
+          {
+            heading: 'Core Rules',
+            rules: [
+              'Use long polling instead of short polling to avoid empty requests.',
+              'Send the ACK only after the consumer finishes the job.',
+              'If a consumer crashes before the ACK, the broker redelivers the message after the visibility timeout.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Broker Selection, Retries, and Failure Control',
+        summary: 'Select the broker that fits your ordering and throughput needs. Add retries, DLQs, and payload limits to protect workers.',
+        sections: [
+          {
+            heading: 'Broker Selection Rules',
+            rules: [
+              'Use AWS SQS Standard for high throughput when the workload does not require strict order.',
+              'Use AWS SQS FIFO when you need strict order per entity group.',
+              'Use RabbitMQ when you need low latency and exchange-based routing rules.',
+              'Use Redis task queues only when the workload tolerates occasional job loss on node failure.'
+            ]
+          },
+          {
+            heading: 'Safe Processing Procedure',
+            steps: [
+              'Check the message timestamp and discard expired work.',
+              'Extend the visibility timeout with heartbeats during long jobs.',
+              'Fetch large files from object storage using the Claim Check pointer.',
+              'Retry transient errors with exponential backoff and random jitter.',
+              'Move messages that fail repeatedly to the DLQ.'
+            ]
+          },
+          {
+            heading: 'Failure Controls',
+            rules: [
+              'Set the visibility timeout higher than the maximum job runtime to avoid duplicate runs.',
+              'Limit consumer prefetch count in RabbitMQ to prevent out-of-memory crashes.',
+              'Autoscale workers on queue age rather than CPU usage.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Procedure',
+        summary: 'Size queue throughput and backlog storage clearly. State delivery guarantees, failure isolation, and scaling triggers.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Calculate peak enqueue rate in messages per second.',
+              'Multiply peak rate by average message size to find network bandwidth.',
+              'Divide peak rate by per-worker throughput to size the worker pool.',
+              'Calculate backlog disk capacity for a 1-hour downstream outage.',
+              'Add a DLQ, retry backoff, and idempotent consumer handling.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the delivery contract: "The queue provides at-least-once delivery, so every worker handles duplicates safely."',
+              'State the payload rule: "Store large files in object storage and send only the object key in the queue."',
+              'State the ordering scope: "Shard FIFO ordering by entity ID to avoid head-of-line blocking."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Multi-Tenant Fairness and Overload Control',
+        summary: 'At large scale, protect shared queues from noisy tenants and retry storms. Control drain rate to protect downstream databases.',
+        sections: [
+          {
+            heading: 'Tenant Isolation and Backlog Rules',
+            rules: [
+              'Separate interactive jobs and bulk batch jobs into different queues.',
+              'Use shuffle sharding or weighted fair queuing so one heavy tenant cannot starve other tenants.',
+              'Drop expired messages or switch to LIFO draining during severe backlogs so fresh requests meet SLA.'
+            ]
+          },
+          {
+            heading: 'Retry Storm and Database Protection',
+            rules: [
+              'Add circuit breakers in workers to pause polling when a downstream dependency fails.',
+              'Cap worker drain rate or batch writes so backlog recovery does not overload the primary database.',
+              'Monitor DLQ depth with active alerts and rate-limit every DLQ redrive.'
+            ]
+          },
+          {
+            heading: 'When Not to Use a Message Queue',
+            rules: [
+              'Use an event log such as Kafka when multiple independent teams need event replay.',
+              'Do not build a high-throughput queue on a primary relational database table.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'event-logs-kafka': {
@@ -1135,7 +1263,131 @@ const producerConfig = {
         correctIndex: 1,
         explanation: 'Changing partition count changes the modulo hash mapping. New events for `user_42` may land on Partition 19 while older events for `user_42` are still being processed on Partition 7, violating per-key ordering.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Event Log', definition: 'An append-only, immutable sequence of records stored sequentially on disk.' },
+        { term: 'Topic', definition: 'A named stream of related events in Kafka.' },
+        { term: 'Partition', definition: 'An ordered, append-only shard within a topic.' },
+        { term: 'Offset', definition: 'A sequential integer ID that identifies one record inside a partition.' },
+        { term: 'Consumer Group', definition: 'A set of consumers that share topic partitions and track one group offset per partition.' },
+        { term: 'ISR (In-Sync Replicas)', definition: 'The set of follower brokers that stay caught up with the partition leader.' },
+        { term: 'Log Compaction', definition: 'A background cleanup process that keeps only the latest value for each key.' }
+      ],
+      pass1: {
+        title: 'Core Function of a Distributed Event Log',
+        summary: 'Kafka stores events in an append-only disk log. Independent consumer groups read the same stream at their own pace.',
+        sections: [
+          {
+            heading: 'Why You Use an Event Log',
+            text: 'Traditional queues delete messages after consumption. Kafka keeps records on disk for a retention period. Multiple services read the same events and replay past data when needed.'
+          },
+          {
+            heading: 'Basic Produce and Consume Procedure',
+            steps: [
+              'The producer attaches a partition key such as order ID to the event.',
+              'The producer hashes the key to choose one partition.',
+              'The partition leader appends the event to its disk log.',
+              'One consumer in the consumer group reads records in offset order.',
+              'The consumer processes the record and commits the next offset.'
+            ]
+          },
+          {
+            heading: 'Core Rules',
+            rules: [
+              'Kafka guarantees strict event order only within a single partition.',
+              'Assign at most one consumer per partition inside one consumer group.',
+              'Sequential disk writes, OS page cache, and zero-copy transfer give Kafka high throughput.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Durability, Replication, and Consumer Stability',
+        summary: 'Configure replication to prevent data loss on broker crashes. Prevent rebalance storms and hot partitions in production.',
+        sections: [
+          {
+            heading: 'Durability Configuration Rules',
+            rules: [
+              'Set Replication Factor to 3 across separate availability zones.',
+              'Set min.insync.replicas to 2 and producer acks to all for critical events.',
+              'Enable producer idempotence and disable unclean leader election.',
+              'Disable consumer auto-commit and commit offsets only after processing succeeds.'
+            ]
+          },
+          {
+            heading: 'Poison Pill Handling Procedure',
+            steps: [
+              'Detect a failing message during consumer processing.',
+              'Publish the failed message to a separate retry topic or dead letter topic.',
+              'Commit the current partition offset so healthy messages continue.',
+              'Process retry topics with delayed consumers.'
+            ]
+          },
+          {
+            heading: 'Common Production Hazards',
+            rules: [
+              'Hot Partition: One popular key overloads a single partition. Choose a finer-grained key such as device ID.',
+              'Rebalance Loop: Processing a batch takes longer than max.poll.interval.ms. Reduce max.poll.records.',
+              'Partition Count Change: Increasing partitions changes key hashing and breaks per-key order for active keys.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Procedure',
+        summary: 'Justify Kafka over a simple queue with replay and multi-consumer needs. Size storage, brokers, and partitions with clear math.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Calculate raw ingress rate by multiplying events per second by average message size.',
+              'Multiply daily ingress by retention days, replication factor, and compression ratio.',
+              'Size broker count so every broker disk stays below 70% capacity.',
+              'Choose partition count from target throughput per partition and future consumer parallelism.',
+              'Define the partition key and durability settings explicitly.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the ordering boundary: "Partition by order ID to preserve per-order sequence while scaling horizontally."',
+              'State the durability tradeoff: "Use acks=all with min.insync.replicas=2 to trade a few milliseconds for zero data loss."',
+              'State the compaction use case: "Use log compaction for changelog topics that store the latest entity state."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Large-Scale Operations and Cost Control',
+        summary: 'Control rebalance pauses, cross-AZ network costs, and metadata scaling in large Kafka deployments.',
+        sections: [
+          {
+            heading: 'Operational Stability Rules',
+            rules: [
+              'Use CooperativeStickyAssignor and static group membership to avoid stop-the-world rebalances during rolling deploys.',
+              'Enable KRaft consensus to remove ZooKeeper and scale metadata to millions of partitions.',
+              'Enforce backward-compatible event schemas through a Schema Registry.'
+            ]
+          },
+          {
+            heading: 'Cost and Storage Controls',
+            rules: [
+              'Enable rack-aware follower fetching so consumers read from local availability zones and cut cross-AZ egress cost.',
+              'Use tiered storage on object storage to keep long retention cheap and speed up broker recovery.'
+            ]
+          },
+          {
+            heading: 'When Not to Use Kafka',
+            rules: [
+              'Do not query Kafka as a random-access key-value database.',
+              'Use a simple task queue when you need per-message visibility timeouts and do not need event replay.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'cdc-outbox': {
@@ -1685,7 +1937,130 @@ async function createOrder(order) {
         correctIndex: 1,
         explanation: 'Version/LSN fencing or brief session pinning to the primary DB bridges the 50–500 ms asynchronous CDC lag for the writing user without sacrificing CDC’s consistency guarantees.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Dual Write', definition: 'Application code that writes separately to two different data systems without a shared transaction.' },
+        { term: 'CDC (Change Data Capture)', definition: 'A system that streams committed database changes from the database transaction log.' },
+        { term: 'Transactional Outbox', definition: 'A database table that stores domain events inside the same ACID transaction as business state.' },
+        { term: 'WAL (Write-Ahead Log)', definition: 'The sequential durability log where a database records every committed change.' },
+        { term: 'Replication Slot', definition: 'A database cursor that tracks which WAL segments a CDC consumer still needs.' },
+        { term: 'SMT (Single Message Transform)', definition: 'A lightweight transform in Debezium that reshapes outbox rows into clean domain events.' },
+        { term: 'LSN (Log Sequence Number)', definition: 'A monotonic position marker inside a database transaction log.' }
+      ],
+      pass1: {
+        title: 'Core Function of CDC and Transactional Outbox',
+        summary: 'Application dual writes cause silent data drift. Write once to the primary database and derive all other views from its commit log.',
+        sections: [
+          {
+            heading: 'Why Dual Writes Fail',
+            text: 'An application that updates Postgres and then calls Kafka can crash between the two calls. Concurrent requests can also reach the second system in reverse order. Both failures leave systems permanently out of sync.'
+          },
+          {
+            heading: 'Transactional Outbox Procedure',
+            steps: [
+              'The application starts one local ACID database transaction.',
+              'The application writes the business row to the domain table.',
+              'The application writes the domain event to the outbox table.',
+              'The database commits both rows atomically.',
+              'A background relay or CDC connector publishes the outbox event to Kafka.'
+            ]
+          },
+          {
+            heading: 'Core Rules',
+            rules: [
+              'Write to one source-of-truth database inside a single ACID transaction.',
+              'Never call Kafka or Elasticsearch directly inside a database transaction.',
+              'Design downstream consumers to handle at-least-once duplicate events safely.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Log-Based CDC, Outbox Hybrid, and Production Hazards',
+        summary: 'Prefer log-based CDC over table polling. Pair Debezium with an outbox table to keep event contracts clean.',
+        sections: [
+          {
+            heading: 'CDC Approach Selection',
+            rules: [
+              'Avoid query-based polling because it misses hard deletes, misses intermediate updates, and adds primary database read load.',
+              'Use log-based CDC such as Debezium to stream inserts, updates, and deletes in exact commit order.',
+              'Pair Debezium with an outbox table and Outbox Event Router SMT to avoid exposing private internal table schemas.'
+            ]
+          },
+          {
+            heading: 'Consistent Initial Snapshot Procedure',
+            steps: [
+              'Start a repeatable-read snapshot transaction on the database.',
+              'Record the current WAL position (LSN).',
+              'Stream existing table rows in incremental chunks without locking tables.',
+              'Switch to live WAL streaming starting from the recorded LSN.'
+            ]
+          },
+          {
+            heading: 'Production Failure Controls',
+            rules: [
+              'Replication Slot Disk Bloat: Set max_slot_wal_keep_size and alert on slot lag bytes so stalled CDC never fills primary disk.',
+              'Bulk SQL Migrations: Break large table updates into small batches to prevent massive CDC lag spikes.',
+              'Avoid Distributed 2PC: Use Outbox plus CDC instead of XA transactions to prevent coordinator blocking.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Procedure',
+        summary: 'Replace dual writes with Outbox plus CDC on the whiteboard. Explain WAL retention budgets and downstream idempotency.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Identify every derived store such as cache, search index, or analytics topic.',
+              'Replace app-level dual writes with a single ACID write to domain and outbox tables.',
+              'Connect Debezium to the database WAL and route events to Kafka topics.',
+              'Estimate WAL growth per hour and set a disk budget for replication slot lag.',
+              'State how downstream consumers deduplicate redelivered CDC events.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the consistency window: "Derived search and cache views lag the primary database by 50 to 500 milliseconds."',
+              'State the schema contract: "Stream from an outbox table rather than raw tables to protect internal schema changes."',
+              'State the CDC vs Event Sourcing choice: "Use CDC to retrofit existing CRUD tables without rewriting storage."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Read-Your-Writes, Sharded WALs, and Zero-Downtime Migrations',
+        summary: 'Bridge asynchronous CDC lag for writing users. Manage outbox vacuum cost and cross-shard ordering at scale.',
+        sections: [
+          {
+            heading: 'Consistency and Cleanup Rules',
+            rules: [
+              'Return the commit LSN or version on writes and fall back to the primary database when a derived store lags.',
+              'Pin the writing user session to the primary database for a short window when immediate read-your-writes matters.',
+              'Use time-partitioned outbox tables and drop old partitions to avoid autovacuum bloat from row deletes.'
+            ]
+          },
+          {
+            heading: 'Multi-Shard and Migration Patterns',
+            rules: [
+              'Each database shard maintains an independent WAL with no global cross-shard order.',
+              'Use CDC plus incremental snapshots and shadow-read verification to execute zero-downtime database migrations.'
+            ]
+          },
+          {
+            heading: 'When Not to Use CDC',
+            rules: [
+              'Use a simple polling outbox relay for low-volume services when the team does not run Debezium.',
+              'Do not use CDC when the write path requires strict synchronous consistency across two systems.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'idempotency-delivery': {
@@ -2264,7 +2639,131 @@ async function processKafkaRecord(record) {
         correctIndex: 1,
         explanation: 'Increasing TTL only reduces probability; a monotonic Fencing Token checked by the storage layer deterministically rejects any stale zombie write.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Idempotency', definition: 'The property that executing an operation multiple times produces the exact same state as executing it once.' },
+        { term: 'Idempotency Key', definition: 'A unique client-generated identifier attached to a request so the server recognizes retries.' },
+        { term: 'At-Most-Once', definition: 'A delivery mode that never retries and may lose messages during failures.' },
+        { term: 'At-Least-Once', definition: 'A delivery mode that retries until confirmed and may deliver duplicate messages.' },
+        { term: 'Effectively-Once', definition: 'End-to-end single execution achieved by combining at-least-once delivery with idempotent receivers.' },
+        { term: 'Recovery Point', definition: 'A committed database checkpoint that tracks multi-step progress across external API calls.' },
+        { term: 'Fencing Token', definition: 'A monotonically increasing number that storage checks to reject writes from stale workers.' }
+      ],
+      pass1: {
+        title: 'Core Function of Delivery Guarantees and Idempotency',
+        summary: 'Networks drop packets and clients retry. Combine at-least-once delivery with idempotency keys to produce one safe effect.',
+        sections: [
+          {
+            heading: 'Why Networks Cause Duplicates',
+            text: 'A server can process a request and send a success reply that drops on the network. The client sees a timeout and retries. Without an idempotency key, the server executes the action twice.'
+          },
+          {
+            heading: 'Idempotent API Procedure',
+            steps: [
+              'The client generates a unique idempotency key before the first attempt.',
+              'The client sends the exact same key on every retry.',
+              'The server inserts the key into a unique-constrained database table inside the transaction.',
+              'If the key already exists, the server returns the saved response.',
+              'If the key is new, the server applies the mutation and saves the response.'
+            ]
+          },
+          {
+            heading: 'Core Rules',
+            rules: [
+              'Pure network exactly-once delivery is impossible due to the Two-Generals Problem.',
+              'Absolute assignments are naturally idempotent, while relative updates such as subtracting balance are not.',
+              'Require an Idempotency-Key header on every financial or state-creating POST endpoint.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Concurrency Safety, Recovery Points, and Kafka EOS',
+        summary: 'Use atomic unique constraints to stop race conditions. Split external API calls into durable recovery points.',
+        sections: [
+          {
+            heading: 'Concurrency and Validation Rules',
+            rules: [
+              'Enforce a database UNIQUE constraint rather than check-then-insert code to block concurrent duplicate races.',
+              'Return 409 Conflict when a duplicate request arrives while the first request stays IN_PROGRESS.',
+              'Store a hash of the request payload and return 422 if a client reuses a key with different parameters.',
+              'Clear or roll back the key on transient 5xx errors so the client can retry.'
+            ]
+          },
+          {
+            heading: 'External API Recovery Point Procedure',
+            steps: [
+              'Commit a database row with status STARTED and a deterministic external key.',
+              'Close the database transaction before calling the external gateway.',
+              'Call the external gateway with that deterministic external key.',
+              'Commit the gateway result and update status to COMPLETED in a second transaction.'
+            ]
+          },
+          {
+            heading: 'Scope Limits',
+            rules: [
+              'Do not rely on volatile Redis alone for financial idempotency records.',
+              'Kafka Exactly-Once Semantics covers only Kafka-to-Kafka pipelines, not external databases or HTTP APIs.',
+              'Drop old time-partitioned idempotency tables after the retention window such as 24 hours to bound storage.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Procedure',
+        summary: 'Always specify who creates the key, where the server stores it, and how concurrent retries behave.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Assign key generation to the client or original event producer.',
+              'Place the deduplication table inside the same ACID database as the business state.',
+              'Handle concurrent IN_PROGRESS retries with a unique constraint and 409 response.',
+              'Size daily key storage and plan time-based partition drops.',
+              'Explain how message consumers deduplicate using event_id or stored partition offsets.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the delivery choice: "Use at-most-once for live metrics and effectively-once for payments and orders."',
+              'State the transaction rule: "Never hold a database transaction open across a slow external HTTP call."',
+              'State the Kafka boundary: "Keep a Postgres unique constraint on event_id even when you enable Kafka EOS."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Fencing Tokens, Multi-Hop Keys, and Reconciliation',
+        summary: 'Protect distributed systems against zombie workers and multi-service retry fan-out. Back financial flows with reconciliation.',
+        sections: [
+          {
+            heading: 'Distributed Correctness Rules',
+            rules: [
+              'Derive downstream idempotency keys deterministically from the upstream key and step name.',
+              'Never generate a fresh random UUID inside a retryable worker before calling another service.',
+              'Issue monotonic fencing tokens from lock services and validate them inside the storage layer to block zombie writes.'
+            ]
+          },
+          {
+            heading: 'Workflow and Audit Patterns',
+            rules: [
+              'Use a durable execution engine such as Temporal for complex multi-step sagas.',
+              'Run nightly reconciliation jobs to compare internal ledgers against external bank or payment statements.'
+            ]
+          },
+          {
+            heading: 'When Not to Enforce Strict Idempotency',
+            rules: [
+              'Use lightweight best-effort deduplication for non-critical push notifications where a rare duplicate causes no harm.',
+              'Skip idempotency tables for naturally idempotent updates such as setting an order status.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'batch-processing': {
@@ -2826,7 +3325,129 @@ GROUP BY merchant_id;`,
         correctIndex: 1,
         explanation: 'Each tiny file adds S3 API latency, metadata overhead, and task scheduling overhead. Periodic compaction into 128–512 MB files restores scan efficiency.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Batch Processing', definition: 'Offline parallel computation over a large, fixed, immutable dataset.' },
+        { term: 'Shuffle', definition: 'The network phase that routes records with the same key to the same reducer node.' },
+        { term: 'DAG (Directed Acyclic Graph)', definition: 'A multi-stage execution plan that Spark compiles and runs in memory.' },
+        { term: 'Parquet', definition: 'A columnar storage file format that enables column pruning, compression, and predicate pushdown.' },
+        { term: 'Data Skew', definition: 'An uneven key distribution that sends most records to one overloaded reducer task.' },
+        { term: 'Lakehouse Table Format', definition: 'A metadata layer such as Apache Iceberg that adds ACID snapshots over object storage files.' },
+        { term: 'WAP (Write-Audit-Publish)', definition: 'A pattern that writes to a staging branch, runs quality checks, and publishes atomically.' }
+      ],
+      pass1: {
+        title: 'Core Function of Batch Processing',
+        summary: 'Batch systems trade real-time speed for massive throughput. Immutable inputs make crash recovery and bug-fix reruns safe.',
+        sections: [
+          {
+            heading: 'Why You Use Batch Processing',
+            text: 'Online databases optimize for millisecond queries on small rows. Batch engines scan terabytes of historical files in parallel to build analytics reports, billing tables, and training datasets.'
+          },
+          {
+            heading: 'Map-Shuffle-Reduce Procedure',
+            steps: [
+              'Map workers read immutable input blocks in parallel.',
+              'Each map worker filters data and emits key-value pairs.',
+              'The shuffle phase hashes keys and transfers matching keys to the same reducer.',
+              'Each reducer aggregates its keys and writes new output files.'
+            ]
+          },
+          {
+            heading: 'Core Rules',
+            rules: [
+              'Never modify raw input files during a batch job.',
+              'Apache Spark outperforms classic MapReduce by keeping intermediate DAG stages in memory.',
+              'If a Spark worker crashes, Spark recomputes only the lost partition from its DAG lineage.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Columnar Storage, Joins, Skew, and Lakehouse ACID',
+        summary: 'Cut I/O with Parquet and broadcast joins. Fix data skew with salting and protect readers with Iceberg snapshots.',
+        sections: [
+          {
+            heading: 'Storage and Join Rules',
+            rules: [
+              'Store analytical datasets in partitioned Parquet instead of raw JSON or CSV.',
+              'Use a Broadcast Join when one table fits in executor RAM to avoid shuffling the large table.',
+              'Use a Sort-Merge Join only when both joined tables exceed executor memory.',
+              'Target 128 MB to 512 MB per output file to prevent the small-file problem.'
+            ]
+          },
+          {
+            heading: 'Skew Mitigation Procedure',
+            steps: [
+              'Inspect task metrics to find straggler tasks with huge shuffle reads.',
+              'Filter null or bot keys before the shuffle when business rules allow.',
+              'Append a random salt suffix to hot keys and run a partial aggregation.',
+              'Strip the salt and compute the final aggregation in a second stage.'
+            ]
+          },
+          {
+            heading: 'Reliability Rules',
+            rules: [
+              'Use Apache Iceberg or Delta Lake for ACID snapshot isolation, time travel, and safe schema evolution.',
+              'Write idempotent partition overwrites rather than blind appends so retries never double-count rows.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Procedure',
+        summary: 'Estimate compressed scan volume, executor count, and output file count. Address skew and idempotent backfills proactively.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Calculate compressed Parquet size and apply column pruning to find real scan bytes.',
+              'Divide scan bytes by per-node object-storage throughput to estimate compute time.',
+              'Size the worker cluster to finish within the target batch SLA.',
+              'Coalesce output partitions so each Parquet file lands near 256 MB.',
+              'Schedule dependencies and date-parameterized backfills with an orchestrator such as Airflow.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the workload separation: "Run heavy OLAP scans on a data lake, never on the primary OLTP database."',
+              'State the join choice: "Broadcast tables under 100 MB to eliminate terabyte network shuffles."',
+              'State the retry guarantee: "Overwrite logical date partitions atomically so reruns produce identical totals."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Cost Economics, Compaction, and Write-Audit-Publish',
+        summary: 'Separate cheap object storage from ephemeral spot compute. Gate production tables with automated quality audits.',
+        sections: [
+          {
+            heading: 'Platform Governance Rules',
+            rules: [
+              'Run ephemeral Spark clusters on Spot VMs with disaggregated shuffle services to cut compute cost.',
+              'Schedule background Iceberg compaction to merge small files and expire old snapshots.',
+              'Apply Write-Audit-Publish so failed row-count or reconciliation checks block bad data from production.'
+            ]
+          },
+          {
+            heading: 'Architecture Unification',
+            rules: [
+              'Prefer a unified Kappa or Iceberg lakehouse architecture over dual Lambda codebases to prevent metric drift.',
+              'Build immutable derived search or feature indexes offline and swap them atomically into serving systems.'
+            ]
+          },
+          {
+            heading: 'When Not to Use Batch Processing',
+            rules: [
+              'Use stream processing when business value requires sub-second or few-second reaction time.',
+              'Do not spin up a distributed Spark cluster for datasets under a few gigabytes that fit on one machine.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'stream-processing': {
@@ -3382,6 +4003,130 @@ GROUP BY window_start, window_end, page_url;`,
         correctIndex: 0,
         explanation: 'Unaligned Checkpoints bypass barrier alignment delays under backpressure by persisting in-flight network buffer records as part of the checkpoint snapshot.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Event Time', definition: 'The timestamp when an event actually occurs at the source device or server.' },
+        { term: 'Processing Time', definition: 'The local wall-clock time of the stream worker when it processes an event.' },
+        { term: 'Window', definition: 'A finite time bucket that groups unbounded stream events for aggregation.' },
+        { term: 'Watermark', definition: 'A monotonic timestamp asserting that the stream expects no older events before that time.' },
+        { term: 'State Backend', definition: 'Local storage such as RocksDB that holds operator state across millions of keys.' },
+        { term: 'Checkpoint', definition: 'An automatic distributed snapshot of operator state and source offsets for crash recovery.' },
+        { term: 'Savepoint', definition: 'A manual portable snapshot used for code upgrades, rescaling, and cluster migrations.' }
+      ],
+      pass1: {
+        title: 'Core Function of Stream Processing',
+        summary: 'Stream processing computes real-time results over infinite event streams. Use event time and windows to slice time accurately.',
+        sections: [
+          {
+            heading: 'Why You Use Stream Processing',
+            text: 'Batch jobs wait minutes or hours before producing results. Stream engines evaluate events within milliseconds to power fraud alerts, live pricing, and operational monitoring.'
+          },
+          {
+            heading: 'Basic Windowed Stream Procedure',
+            steps: [
+              'The stream engine reads keyed events from Kafka partitions.',
+              'Each event enters the window bucket matching its event time.',
+              'The operator updates local state for that key and window.',
+              'The watermark advances as newer events arrive.',
+              'When the watermark passes window end, the operator emits the result.'
+            ]
+          },
+          {
+            heading: 'Core Rules',
+            rules: [
+              'Use event time instead of processing time so lag and replays produce identical results.',
+              'Use tumbling windows for non-overlapping KPIs, hopping windows for moving averages, and session windows for user visits.',
+              'Adjust mobile device timestamps against server receive time to correct skewed client clocks.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Watermarks, Stateful Joins, and Checkpoint Recovery',
+        summary: 'Balance latency and completeness with watermarks. Bound operator state with TTLs and recover crashes via checkpoints.',
+        sections: [
+          {
+            heading: 'Engine and Late-Data Rules',
+            rules: [
+              'Use Apache Flink for sub-second stateful pipelines with complex event-time windows.',
+              'Use Kafka Streams for lightweight embedded Kafka-to-Kafka microservice enrichment.',
+              'Use Spark Structured Streaming when micro-batch latency fits a unified Spark codebase.',
+              'Configure allowed lateness for window updates and route very late events to a side output.'
+            ]
+          },
+          {
+            heading: 'Checkpoint Recovery Procedure',
+            steps: [
+              'The JobManager injects checkpoint barriers into every input partition.',
+              'Each operator writes incremental RocksDB state diffs and offsets to object storage.',
+              'On worker crash, Flink launches a replacement task.',
+              'Flink loads the latest checkpoint and replays Kafka from those exact offsets.'
+            ]
+          },
+          {
+            heading: 'Stateful Production Controls',
+            rules: [
+              'Configure source idleness so quiet Kafka partitions do not freeze the global watermark.',
+              'Set a State TTL on every keyed operator so state cannot grow without limit.',
+              'Pair Flink with idempotent or transactional sinks to achieve end-to-end exactly-once output.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Procedure',
+        summary: 'State the time semantics, window type, state size, and late-data plan. Size RocksDB state and task slots clearly.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Select event time and define the watermark delay bound.',
+              'Pick tumbling, hopping, or session windows to match the business rule.',
+              'Multiply active keys by per-key state bytes to size RocksDB storage.',
+              'Match Flink task slot count to Kafka partition count with peak headroom.',
+              'Define late-data side outputs and idempotent sink writes.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the watermark tradeoff: "A shorter watermark lowers alert latency but classifies more slow mobile events as late."',
+              'State the join pattern: "Use a stream-table CDC join in RocksDB instead of synchronous database lookups per event."',
+              'State the sink boundary: "Checkpoints protect internal state, so the external sink must still execute idempotent upserts."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Backpressure Physics, Savepoints, and Skew Control',
+        summary: 'Keep checkpoints alive under sink backpressure and collapse hot keys before shuffles. Avoid Flink when simple batch meets SLA.',
+        sections: [
+          {
+            heading: 'High-Scale Stability Rules',
+            rules: [
+              'Enable Unaligned Checkpoints so checkpoint barriers overtake full network buffers during sink backpressure.',
+              'Use Savepoints before code upgrades or parallelism rescaling to preserve stateful history without downtime.',
+              'Insert local-global mini-batch pre-aggregation before keyBy to stop viral hot keys from overloading one subtask.'
+            ]
+          },
+          {
+            heading: 'Sink and State Operations',
+            rules: [
+              'Use asynchronous I/O and batched bulk writes when writing to slower search or analytics sinks.',
+              'Use RocksDB on local NVMe with incremental checkpoints when live operator state exceeds JVM heap.'
+            ]
+          },
+          {
+            heading: 'When Not to Use Stream Processing',
+            rules: [
+              'Do not operate Flink when a 5-minute freshness SLA meets business needs; use incremental batch over Iceberg.',
+              'Keep stateless event routing in simple consumers rather than a stateful stream cluster.'
+            ]
+          }
+        ]
+      }
+    }
   }
 };

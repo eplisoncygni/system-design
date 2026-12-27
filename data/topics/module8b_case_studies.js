@@ -591,7 +591,127 @@ class PolitenessScheduler {
         correctIndex: 2,
         explanation: 'Per-domain crawl budgets cap blast radius, while tracking the ratio of SimHash-unique pages per URL template automatically detects and halts low-value infinite spider traps.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Web Crawler', definition: 'An automated system that downloads web pages and extracts links to discover new pages.' },
+        { term: 'URL Frontier', definition: 'A queue structure that stores pending URLs and controls crawl order and politeness.' },
+        { term: 'Politeness', definition: 'A rate limit that stops a crawler from sending too many requests to one host.' },
+        { term: 'DNS Resolver', definition: 'A network service that translates a domain name into an IP address.' },
+        { term: 'SimHash', definition: 'A fingerprint algorithm that detects near-duplicate web page content.' },
+        { term: 'Spider Trap', definition: 'A website pattern that generates infinite URLs with little or no new content.' },
+        { term: 'robots.txt', definition: 'A site file that specifies which paths a crawler may or may not fetch.' }
+      ],
+      pass1: {
+        title: 'Core Function of a Web Crawler',
+        summary: 'A web crawler fetches web pages in a loop. It saves page content and adds new links to its queue.',
+        sections: [
+          {
+            heading: 'Why You Use a Web Crawler',
+            text: 'Search engines and data pipelines need fresh copies of public web pages. A crawler visits sites automatically and collects HTML content at scale.'
+          },
+          {
+            heading: 'Basic Crawl Procedure',
+            steps: [
+              'Start with a seed list of known URLs in the URL Frontier.',
+              'Remove one URL from the URL Frontier.',
+              'Resolve the domain name to an IP address.',
+              'Download the HTML document over HTTP.',
+              'Store the page content in durable storage.',
+              'Extract all links from the HTML document.',
+              'Remove duplicate URLs and add new URLs to the URL Frontier.'
+            ]
+          },
+          {
+            heading: 'Core Limits',
+            rules: [
+              'Use breadth-first traversal so the crawler covers many domains instead of one deep site.',
+              'Read robots.txt for each host and obey every disallow rule.',
+              'Wait between requests to the same host so you do not overload that server.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Production Architecture and Politeness Controls',
+        summary: 'Use a two-stage URL Frontier to separate priority from politeness. Cache DNS and deduplicate content to save bandwidth.',
+        sections: [
+          {
+            heading: 'Mercator URL Frontier Procedure',
+            steps: [
+              'Assign each incoming URL a priority score in the front queues.',
+              'Select a URL from the front queues using weighted priority.',
+              'Route the URL to a back queue that belongs to one hostname.',
+              'Assign each worker thread to one back queue at a time.',
+              'Record the next allowed fetch time in a min-heap after each download.'
+            ]
+          },
+          {
+            heading: 'Production Bottlenecks and Fixes',
+            rules: [
+              'DNS Lookup Delay: Public DNS resolvers block worker threads. Run a local asynchronous DNS cache on crawler nodes.',
+              'Cross-Node Lock Contention: Hash URLs by hostname so one node owns all politeness state for that domain.',
+              'Duplicate Pages: Compute a content hash for exact duplicates and SimHash for near-duplicates before indexing.',
+              'Spider Traps: Enforce a per-domain URL depth limit, a crawl budget, and a unique-content ratio check.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Procedure',
+        summary: 'Calculate page rate and storage first. Then design the URL Frontier, deduplication store, and politeness rules.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Estimate monthly pages and convert to average and peak pages per second.',
+              'Estimate storage by multiplying monthly pages by average page size.',
+              'Draw the pipeline: URL Frontier, DNS Cache, HTML Fetcher, Content Store, and Link Extractor.',
+              'Explain the Mercator two-stage queue for priority and politeness.',
+              'Describe URL deduplication with a Bloom Filter or disk-backed key-value store.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the politeness boundary: "Send at most one request per second to each host unless robots.txt allows more."',
+              'State the freshness policy: "Recrawl news sites hourly and static archive pages monthly."',
+              'State the parser isolation: "Run HTML parsing in separate workers so malformed pages do not crash fetchers."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Global Scale, Skew, and Pipeline Resilience',
+        summary: 'At web scale, control geographic latency, hot-domain skew, and pipeline backpressure.',
+        sections: [
+          {
+            heading: 'Geo-Routing and Hot-Domain Control',
+            rules: [
+              'Place edge fetchers near major regions to reduce TCP handshake and TLS latency.',
+              'Partition normal domains with consistent hashing by hostname.',
+              'Split very large domains across multiple workers with explicit per-prefix politeness budgets.'
+            ]
+          },
+          {
+            heading: 'Checkpointing and Backpressure',
+            rules: [
+              'Checkpoint URL Frontier queues to disk periodically so crashed nodes resume without losing state.',
+              'Decouple fetchers from parsers with durable message queues to absorb parse spikes.',
+              'Apply backpressure to fetchers when downstream storage or indexing queues reach capacity.'
+            ]
+          },
+          {
+            heading: 'When Not to Build a Full Crawler',
+            rules: [
+              'Do not crawl sites that provide official APIs, RSS feeds, or bulk sitemaps.',
+              'Do not run headless browsers on every page. Reserve JavaScript rendering for domains that require it.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'case-video-streaming': {
@@ -1148,7 +1268,126 @@ async function getPlaybackSession(userId, videoId, clientContext) {
         correctIndex: 1,
         explanation: 'Player heartbeats reporting Rebuffer Ratio, VST, and VSF by ASN/CDN immediately pinpoint localized ISP peering or edge-PoP degradation even when control-plane APIs are healthy.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Transcoding', definition: 'The process that converts a raw video file into multiple resolutions and bitrates.' },
+        { term: 'Segment', definition: 'A short, immutable video file chunk that lasts 2 to 6 seconds.' },
+        { term: 'Manifest', definition: 'An index file that lists available video qualities and segment URLs.' },
+        { term: 'ABR (Adaptive Bitrate)', definition: 'A player method that switches video quality between segments as network speed changes.' },
+        { term: 'CDN (Content Delivery Network)', definition: 'A distributed network of edge servers that cache media close to viewers.' },
+        { term: 'DAG (Directed Acyclic Graph)', definition: 'A workflow that runs split, encode, and merge tasks in dependency order.' },
+        { term: 'QoE (Quality of Experience)', definition: 'Client playback metrics such as startup time, rebuffer ratio, and start failures.' }
+      ],
+      pass1: {
+        title: 'Core Function of Video Streaming',
+        summary: 'A video platform separates upload processing from global playback. It encodes videos into small segments and serves them from edge caches.',
+        sections: [
+          {
+            heading: 'Why You Split Upload and Playback',
+            text: 'Raw uploaded files are too large for direct streaming. Viewers use different screens and network speeds. Pre-encoding videos lets every viewer start playback in under one second.'
+          },
+          {
+            heading: 'Basic Upload and Playback Procedure',
+            steps: [
+              'The creator uploads a video in small resumable chunks to Object Storage.',
+              'The transcoding service splits the video into short segments.',
+              'Workers encode each segment into multiple resolutions such as 360p, 720p, and 1080p.',
+              'The system writes a manifest file and stores all segments in Object Storage.',
+              'The viewer app fetches the manifest file from the API or CDN.',
+              'The player downloads video segments from the nearest CDN edge server.'
+            ]
+          },
+          {
+            heading: 'Core Limits',
+            rules: [
+              'Never stream raw uploaded video directly from application servers.',
+              'Keep video segments immutable so CDNs cache them with long TTL values.',
+              'Switch bitrates only at segment boundaries to avoid playback glitches.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'DAG Transcoding, ABR, and Delivery Controls',
+        summary: 'Use parallel chunk transcoding to reduce publish time. Protect paid media with DRM and monitor multiple CDNs.',
+        sections: [
+          {
+            heading: 'Parallel Transcoding Procedure',
+            steps: [
+              'Inspect the uploaded file header to verify codec and audio tracks.',
+              'Split the video at keyframe boundaries into independent GOP chunks.',
+              'Schedule parallel encode jobs for every resolution and codec in a DAG.',
+              'Package encoded chunks into HLS or MPEG-DASH segments and manifests.',
+              'Mark the video status as ready in the metadata database.'
+            ]
+          },
+          {
+            heading: 'Production Patterns and Tradeoffs',
+            rules: [
+              'Per-Title Encoding: Analyze scene complexity so simple videos use lower bitrates without visible quality loss.',
+              'Lazy Transcoding (UGC): Encode popular formats first. Encode expensive 4K codecs only after a video gains views.',
+              'Security and DRM: Issue short-lived signed URLs for CDN segments and encrypt premium streams with DRM keys.',
+              'Multi-CDN Control Plane: Route viewers away from degraded CDNs using real-time client telemetry.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Procedure',
+        summary: 'Separate the control plane from the data plane. Calculate upload storage, egress bandwidth, and CDN hit ratio.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Clarify whether the system serves user-generated content, curated movies, or live streams.',
+              'Estimate daily upload volume and peak concurrent viewer egress bandwidth.',
+              'Draw the upload path: resumable chunks, Object Storage, and DAG transcoding workers.',
+              'Draw the playback path: API metadata, manifest fetch, and CDN edge delivery.',
+              'Explain how HLS or MPEG-DASH adapts bitrate during network drops.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State segment length: "Use 4-second segments to balance fast startup against HTTP request overhead."',
+              'State caching safety: "Use content-addressed immutable segment URLs so cache invalidation is never needed."',
+              'State storage cost: "Store hot videos on CDN edge disks and cold videos in archival object storage."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Custom Edge CDNs, Live Latency, and QoE SLOs',
+        summary: 'At global scale, optimize ISP peering, manage live-stream latency, and measure viewer QoE directly.',
+        sections: [
+          {
+            heading: 'ISP-Embedded Edge Caches',
+            rules: [
+              'Deploy custom edge appliances inside ISP networks for top-viewed titles (Netflix Open Connect model).',
+              'Push popular catalog files to ISP edge nodes during off-peak night hours.',
+              'Serve long-tail videos from regional origin shield caches to protect Object Storage.'
+            ]
+          },
+          {
+            heading: 'Live Streaming and QoE Monitoring',
+            rules: [
+              'Use Low-Latency HLS (LL-HLS) with partial segments when live delay must stay under 3 seconds.',
+              'Track client heartbeats for Rebuffer Ratio, Video Startup Time, and Video Start Failures.',
+              'Slice QoE alerts by ASN, region, and CDN provider to detect peering outages fast.'
+            ]
+          },
+          {
+            heading: 'When Not to Over-Engineer',
+            rules: [
+              'Do not build a custom CDN unless egress volume justifies hardware and ISP peering operations.',
+              'Do not pre-encode every codec for low-view uploads. Encode on demand when view thresholds trigger.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'case-ride-sharing': {
@@ -1700,7 +1939,127 @@ return 0
         correctIndex: 1,
         explanation: 'Strict short-TTL eviction applies only to `AVAILABLE` drivers. Active trips must tolerate temporary tunnel dropouts via client-side breadcrumb buffering and post-reconnect reconciliation.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Spatial Index', definition: 'An in-memory structure that maps coordinates to grid cells for fast nearby search.' },
+        { term: 'H3 Grid', definition: 'A global hierarchy of hexagonal cells where every neighbor sits at an equal center distance.' },
+        { term: 'Dispatch Service', definition: 'The component that matches a rider request to the best available driver.' },
+        { term: 'ETA (Estimated Time of Arrival)', definition: 'The predicted driving time from a driver to a pickup point using road graphs.' },
+        { term: 'Driver Lock', definition: 'A short-TTL atomic state that reserves one driver for one trip offer.' },
+        { term: 'Trip State Machine', definition: 'The ordered set of states a trip follows from requested to completed.' },
+        { term: 'Surge Multiplier', definition: 'A dynamic price factor computed per map cell from local supply and demand.' }
+      ],
+      pass1: {
+        title: 'Core Function of a Ride-Sharing Platform',
+        summary: 'A ride-sharing system tracks live driver locations in memory. It finds nearby drivers and assigns one driver to each rider.',
+        sections: [
+          {
+            heading: 'Why You Need an In-Memory Spatial Index',
+            text: 'Millions of drivers send GPS updates every few seconds. Disk databases cannot handle this write rate. An in-memory spatial index updates fast and answers nearby queries in milliseconds.'
+          },
+          {
+            heading: 'Basic Ride Match Procedure',
+            steps: [
+              'Each online driver sends a GPS ping every 3 to 5 seconds.',
+              'The Location Service updates the driver position in the in-memory spatial index.',
+              'A rider submits a pickup location and destination.',
+              'The Dispatch Service queries nearby grid cells for available drivers.',
+              'The Routing Service computes road-network ETA for the top candidates.',
+              'The Dispatch Service locks one driver and sends a ride offer.',
+              'When the driver accepts, the Trip Service starts the active trip.'
+            ]
+          },
+          {
+            heading: 'Core Limits',
+            rules: [
+              'Use hexagonal H3 cells instead of square grids to avoid uneven diagonal neighbor distances.',
+              'Do not rank drivers by straight-line distance alone. Use road-network ETA.',
+              'Shard location and dispatch traffic by city or region because rides stay local.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Atomic Dispatch, Batched Matching, and GPS Noise',
+        summary: 'Prevent double-booking with TTL locks. Improve market efficiency with batched matching and clean noisy GPS signals.',
+        sections: [
+          {
+            heading: 'Atomic Driver Offer Procedure',
+            steps: [
+              'Attempt an atomic state change from AVAILABLE to OFFERED with a 20-second TTL.',
+              'If the atomic update fails, skip that driver and try the next candidate.',
+              'Send the trip offer to the locked driver over a persistent connection.',
+              'If the driver accepts, transition the driver to ON_TRIP and persist the trip.',
+              'If the driver declines or the TTL expires, return the driver to AVAILABLE.'
+            ]
+          },
+          {
+            heading: 'Production Patterns and Edge Cases',
+            rules: [
+              'Batched Bipartite Matching: Collect riders and drivers for 2 to 5 seconds to minimize total pickup ETA.',
+              'Real-Time Surge Pricing: Count active requests and available drivers per H3 cell in a sliding window.',
+              'Map Matching: Snap noisy raw GPS coordinates to valid road segments using Hidden Markov Models.',
+              'Tunnel Dropouts: Evict stale AVAILABLE drivers fast, but keep active trips alive and buffer GPS breadcrumbs on the device.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Procedure',
+        summary: 'Calculate location ping rate first. Then design the spatial index, atomic dispatch lock, and trip state machine.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Calculate location writes per second from active drivers divided by ping interval.',
+              'Choose H3, QuadTree, or Geohash and explain why H3 simplifies neighbor queries.',
+              'Draw the Location Service, Dispatch Service, ETA Service, and Trip Database.',
+              'Show how an atomic Redis or database lock prevents two riders from booking one driver.',
+              'Walk through the trip state machine and failure recovery when an offer times out.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State storage durability: "Keep ephemeral driver pings in RAM and write durable trip state to a relational database."',
+              'State matching latency: "Wait 3 seconds to batch matches because lower average ETA beats instant greedy assignment."',
+              'State sharding key: "Partition dispatch by city ID so cross-region network calls are not needed."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Stateful Geoshards, Failover, and Live ETA Loops',
+        summary: 'At global scale, protect city availability during datacenter outages and feed live trip data back into ETA models.',
+        sections: [
+          {
+            heading: 'Active-Active City Failover',
+            rules: [
+              'Run stateful geosharded dispatch clusters or stateless dispatch workers backed by regional Redis clusters.',
+              'Store authoritative trip state in the mobile client and replicate trip logs across two datacenters.',
+              'During a datacenter failover, reconstruct in-flight dispatch state from client heartbeats and replicated trip logs.'
+            ]
+          },
+          {
+            heading: 'Closed-Loop Traffic and ETA Correction',
+            rules: [
+              'Aggregate anonymized speed readings from active driver phones per road segment.',
+              'Update live road-graph edge weights continuously so ETA reflects real traffic jams.',
+              'Apply ML residual correction on top of graph ETA to fix systematic pickup delays.'
+            ]
+          },
+          {
+            heading: 'When Not to Over-Engineer',
+            rules: [
+              'Do not build a custom stateful distributed consensus engine for small cities. Regional Redis with atomic Lua scripts is sufficient.',
+              'Do not write every raw GPS ping synchronously into the primary relational database.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'case-file-storage': {
@@ -2266,7 +2625,126 @@ WHERE namespace_id = $ns_id AND file_id = $file_id AND latest_version = $expecte
         correctIndex: 1,
         explanation: 'If the server tells an uploader "hash already exists, skip upload," an attacker can confirm whether someone else on the platform stores a known sensitive document. Dedup should be scoped per-user/per-tenant.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Block', definition: 'A fixed-size file chunk, typically 4 MB, used for storage and delta sync.' },
+        { term: 'Content Hash', definition: 'A SHA-256 digest computed from block bytes to identify the block uniquely.' },
+        { term: 'Delta Sync', definition: 'A transfer method that uploads or downloads only blocks that changed.' },
+        { term: 'Metadata Database', definition: 'An ACID database that stores folders, file versions, and ordered block hash lists.' },
+        { term: 'Namespace', definition: 'A logical folder tree unit, such as a user root or a shared folder.' },
+        { term: 'Erasure Coding', definition: 'A storage method that splits blocks into data and parity shards to cut storage overhead.' },
+        { term: 'Conflict Copy', definition: 'A separate saved file created when two offline devices edit the same file version.' }
+      ],
+      pass1: {
+        title: 'Core Function of Cloud File Storage',
+        summary: 'Cloud file storage splits files into small content-addressed blocks. It syncs only changed blocks and keeps metadata in an ACID database.',
+        sections: [
+          {
+            heading: 'Why You Split Files into Blocks',
+            text: 'Uploading a full 1 GB file after a small edit wastes bandwidth. Splitting files into 4 MB blocks lets the client upload only the modified blocks.'
+          },
+          {
+            heading: 'Basic File Sync Procedure',
+            steps: [
+              'The desktop client detects a local file save.',
+              'The client splits the file into 4 MB blocks and hashes each block with SHA-256.',
+              'The client checks which block hashes are missing on the server.',
+              'The client compresses and uploads only the missing blocks to Object Storage.',
+              'The client commits the new file version and ordered block list to the Metadata Database.',
+              'The Notification Service notifies other online devices to download the new blocks.'
+            ]
+          },
+          {
+            heading: 'Core Limits',
+            rules: [
+              'Keep blocks immutable so edits never corrupt older file versions.',
+              'Separate the Metadata Service from the Block Storage Service so each scales independently.',
+              'Save a conflict copy when two offline users edit the same version. Never overwrite user work silently.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Concurrency, Notifications, and Safe Deduplication',
+        summary: 'Use optimistic version checks for safe edits. Scope deduplication per tenant and reclaim deleted blocks asynchronously.',
+        sections: [
+          {
+            heading: 'Optimistic Commit and Conflict Procedure',
+            steps: [
+              'The client sends the expected parent revision ID with the new block list.',
+              'The Metadata Database checks that the current revision matches the parent revision.',
+              'If they match, the database increments the revision and commits the new version.',
+              'If they do not match, the server rejects the commit as a conflict.',
+              'The client saves its local edits as a named conflict copy and downloads the latest server version.'
+            ]
+          },
+          {
+            heading: 'Production Patterns and Security Controls',
+            rules: [
+              'Long-Polling vs WebSockets: Use HTTP long-polling or WebSockets to push metadata cursor updates without constant polling.',
+              'Namespace Sharding: Shard metadata by namespace ID so all files in one shared folder stay in one ACID shard.',
+              'Deferred Garbage Collection: Do not delete a block immediately on file delete. Wait until zero file versions reference that hash.',
+              'Deduplication Security: Scope block deduplication per user or per tenant. Global cross-user dedup leaks file existence.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Procedure',
+        summary: 'Separate metadata transactions from raw block transfers. Explain 4 MB chunking, delta sync, and conflict handling.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Estimate daily active users, total storage volume, and upload/download QPS.',
+              'Draw the Client Watcher, Block Server, Object Storage, Metadata DB, and Notification Service.',
+              'Walk through the two-phase upload: upload immutable blocks first, then commit metadata.',
+              'Explain how a client resumes sync after being offline using a monotonic revision cursor.',
+              'Describe how shared folders work using namespace-level permissions and sharding.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State block size: "Use 4 MB blocks to balance delta-sync savings against metadata table size."',
+              'State consistency model: "Use strong ACID consistency for metadata trees and eventual sync for offline clients."',
+              'State conflict policy: "Preserve both edits via a conflict copy instead of last-write-wins data loss."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Exabyte Storage Economics and Sync Correctness',
+        summary: 'At exabyte scale, reduce storage replication overhead with erasure coding and verify sync state machines formally.',
+        sections: [
+          {
+            heading: 'Erasure Coding and Storage Tiering',
+            rules: [
+              'Replace 3x full replication with Reed-Solomon erasure coding (such as 6 data + 3 parity) to cut storage overhead from 3.0x to 1.5x.',
+              'Move cold, unaccessed blocks to lower-cost archival tiers after retention thresholds.',
+              'Use regional edge PoPs to terminate TLS and accelerate large block uploads and downloads.'
+            ]
+          },
+          {
+            heading: 'Sync Engine Correctness',
+            rules: [
+              'Model local disk state, remote server state, and sync index state explicitly (Dropbox Nucleus architecture).',
+              'Make every sync step idempotent so sudden power loss or app crashes never corrupt local folders.',
+              'Throttle desktop background sync bandwidth so large folder updates do not saturate user networks.'
+            ]
+          },
+          {
+            heading: 'When Not to Use Block-Level Sync',
+            rules: [
+              'Do not use 4 MB block sync for real-time collaborative text editing. Use Operational Transformation or CRDTs instead.',
+              'Do not build custom bare-metal storage until cloud object storage costs exceed dedicated infrastructure savings.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'case-payment-system': {
@@ -2828,7 +3306,126 @@ COMMIT;`,
         correctIndex: 1,
         explanation: 'Append-only ledger inserts avoid row-lock serialization, and sub-account sharding spreads hot system-account contention across `K` independent shards.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Idempotency Key', definition: 'A client-generated unique token that ensures retried requests execute only once.' },
+        { term: 'Double-Entry Ledger', definition: 'An append-only accounting log where every transaction has equal debit and credit totals.' },
+        { term: 'Minor Units', definition: 'Exact integer currency amounts, such as cents, used to avoid floating-point rounding errors.' },
+        { term: 'PSP (Payment Service Provider)', definition: 'An external processor or card network that authorizes and settles money movement.' },
+        { term: 'PCI Vault', definition: 'An isolated, audited enclave that stores raw card numbers and returns opaque tokens.' },
+        { term: 'Transactional Outbox', definition: 'A database table written in the same ACID transaction as state changes to guarantee event delivery.' },
+        { term: 'Reconciliation', definition: 'An automated check that compares internal ledger records against external bank settlement files.' }
+      ],
+      pass1: {
+        title: 'Core Function of a Payment System',
+        summary: 'A payment system moves money safely with zero double charges. It records every balance change in an immutable double-entry ledger.',
+        sections: [
+          {
+            heading: 'Why Payment Systems Require Strict Rules',
+            text: 'Social apps tolerate lost likes or duplicate posts. A payment system cannot lose money or charge a customer twice. Every write must be atomic, auditable, and repeatable.'
+          },
+          {
+            heading: 'Basic Payment Flow Procedure',
+            steps: [
+              'The browser sends raw card details directly to the PCI Vault and receives a token.',
+              'The merchant backend sends a charge request with the token and an Idempotency Key.',
+              'The Payment Service checks the Idempotency Key to prevent duplicate execution.',
+              'The Payment Service sends the charge to the external PSP.',
+              'The Payment Service writes balanced debit and credit rows to the Double-Entry Ledger.',
+              'The system sends a signed webhook to notify the merchant.'
+            ]
+          },
+          {
+            heading: 'Core Limits',
+            rules: [
+              'Store all monetary amounts as integer minor units (such as 1999 for $19.99). Never use floats.',
+              'Never update or delete ledger rows. Fix mistakes with a new reversing entry.',
+              'Keep raw credit card numbers out of application servers, logs, and general databases.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Idempotency, Recovery Points, and Outbox Reliability',
+        summary: 'Use atomic recovery points to survive crashes mid-payment. Guarantee webhook delivery with a transactional outbox.',
+        sections: [
+          {
+            heading: 'Atomic Recovery-Point Procedure',
+            steps: [
+              'Insert the Idempotency Key row with status IN_PROGRESS inside an ACID transaction.',
+              'If the key exists and is complete, return the stored HTTP response immediately.',
+              'If the key exists and is in progress, return HTTP 409 Conflict so the client retries later.',
+              'Call the external PSP using the same Idempotency Key.',
+              'Commit the ledger entries, final payment status, and outbox webhook event in one database transaction.'
+            ]
+          },
+          {
+            heading: 'Production Reliability Patterns',
+            rules: [
+              'Transactional Outbox: Relay worker reads committed outbox rows and delivers webhooks with exponential backoff.',
+              'Webhook Signatures: Sign every webhook payload with HMAC so merchants verify authenticity and reject replays.',
+              'Unknown PSP Timeout: When a PSP call times out, mark the payment PENDING and query the PSP status asynchronously.',
+              'PCI Isolation: Serve card inputs from a separate PCI-audited iframe so merchant backends never touch raw card numbers.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Procedure',
+        summary: 'Prioritize correctness over raw throughput. Explain idempotency, double-entry accounting, and crash recovery clearly.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Clarify payment volume, supported methods, and synchronous vs asynchronous flows.',
+              'Draw the PCI Vault, Payment API, Payment Executor, Double-Entry Ledger, and Webhook Relay.',
+              'Show the exact schema for idempotency keys and double-entry journal lines.',
+              'Trace what happens if the server crashes right after the PSP charges the card.',
+              'Explain how nightly or continuous reconciliation catches external bank mismatches.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State database choice: "Use a strongly consistent ACID relational database for payments and ledgers."',
+              'State retry safety: "Require client-generated idempotency keys on every mutating payment endpoint."',
+              'State webhook delivery: "Guarantee at-least-once webhook delivery and require merchants to handle duplicates."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Hot-Account Contention, Reconciliation, and Multi-PSP Routing',
+        summary: 'At high TPS, eliminate hot-row locks in the ledger, automate three-way reconciliation, and route around PSP outages.',
+        sections: [
+          {
+            heading: 'Eliminating Hot-Account Contention',
+            rules: [
+              'Do not update one shared platform-fee balance row synchronously on every payment.',
+              'Append immutable ledger lines without locking a central balance row.',
+              'Shard hot system accounts into K sub-accounts and sum them asynchronously for reporting.'
+            ]
+          },
+          {
+            heading: 'Three-Way Reconciliation and Multi-PSP Resilience',
+            rules: [
+              'Run automated three-way reconciliation comparing internal orders, internal ledger entries, and external PSP settlement files.',
+              'Alert immediately on any penny mismatch and quarantine affected payouts until resolved.',
+              'Route traffic across multiple PSPs dynamically based on live approval rates, fees, and latency.'
+            ]
+          },
+          {
+            heading: 'When Not to Build Custom Payment Rails',
+            rules: [
+              'Do not build an internal PCI card vault if a managed PSP tokenization flow meets business needs.',
+              'Do not use eventual consistency or cache-aside for account balances that gate fund transfers.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'case-ticket-booking': {
@@ -3379,6 +3976,125 @@ return 1 -- All seats atomically held for 10 minutes`,
         correctIndex: 1,
         explanation: 'Bulkheading Tier-1 mega-events onto isolated compute, cache, and database shards contains blast radius so noisy-neighbor spikes never impact the rest of the marketplace.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Virtual Waiting Room', definition: 'An edge queue that absorbs traffic spikes and admits users at a controlled rate.' },
+        { term: 'Seat Hold', definition: 'A temporary reservation on a seat that expires automatically after a short TTL.' },
+        { term: 'Pessimistic Lock', definition: 'A database row lock (SELECT FOR UPDATE) that blocks concurrent edits until commit.' },
+        { term: 'Optimistic Lock', definition: 'A version-checked update that commits only if the row version did not change.' },
+        { term: 'Inline Expiration', definition: 'A query check that treats a held seat as available immediately after its hold timestamp passes.' },
+        { term: 'Bulkhead Isolation', definition: 'Dedicated compute, cache, and database shards reserved for one high-traffic event.' },
+        { term: 'Seat Bitmap', definition: 'A compact bit array where one bit represents the availability of one stadium seat.' }
+      ],
+      pass1: {
+        title: 'Core Function of Ticket Booking',
+        summary: 'A ticket booking system prevents double-selling seats during extreme traffic spikes. It queues excess users and uses short-TTL seat holds.',
+        sections: [
+          {
+            heading: 'Why Holding a Seat Differs From Buying It',
+            text: 'Users need several minutes to enter payment details. A temporary seat hold reserves the seat during checkout. If the user abandons checkout, the hold expires and the seat returns to sale.'
+          },
+          {
+            heading: 'Basic Booking Procedure',
+            steps: [
+              'Users enter the Virtual Waiting Room at the edge before the sale starts.',
+              'The waiting room admits users into the booking site at a safe rate.',
+              'An admitted user views the cached seat map and selects seats.',
+              'The Booking Service places a 10-minute Seat Hold in the database.',
+              'The user completes payment through the Payment Service.',
+              'The Booking Service marks the seats as BOOKED and issues the tickets.'
+            ]
+          },
+          {
+            heading: 'Core Limits',
+            rules: [
+              'Never sell the same physical seat to two users.',
+              'Keep the seat map read path separate from the strongly consistent booking write path.',
+              'Allow 1 to 2 seconds of staleness on seat-map reads, but require strict consistency on seat holds.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Seat Locking, Deadlock Control, and Hold Expiry Races',
+        summary: 'Pick the right locking strategy for seat contention. Sort seat IDs to prevent deadlocks and handle late payment webhooks safely.',
+        sections: [
+          {
+            heading: 'Safe Multi-Seat Hold Procedure',
+            steps: [
+              'Sort all requested seat IDs in ascending order before acquiring locks.',
+              'Start a database transaction and check each seat status and hold_expires_at timestamp.',
+              'Reject the entire request if any seat is BOOKED or has an unexpired hold.',
+              'Set status to HELD, assign hold_user_id, and set hold_expires_at to now plus 10 minutes.',
+              'Commit the transaction and show an 8-minute countdown timer in the user interface.'
+            ]
+          },
+          {
+            heading: 'Production Tradeoffs and Edge Cases',
+            rules: [
+              'Inline Expiration: Check hold_expires_at inside the booking SQL query so expired seats release on the exact millisecond.',
+              'Locking Choice: Use Optimistic Locking or Redis Lua holds for high-read workloads, and Pessimistic Locking for extreme hot-seat contention.',
+              'General Admission: Use atomic Redis DECRBY or sharded inventory counters instead of per-seat rows.',
+              'Late Payment Webhook: Enforce a UNIQUE(event_id, seat_id) constraint. If payment arrives after expiry and resale, auto-refund the user.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Procedure',
+        summary: 'Protect the database first with a Virtual Waiting Room. Then design the seat state machine, locking query, and late-payment safety net.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Quantify the thundering herd: millions of concurrent users fighting for 50,000 seats.',
+              'Place a Virtual Waiting Room at the CDN edge to cap backend checkout QPS.',
+              'Draw the Seat Map Cache, Booking Service, Postgres Event Shard, and Payment Service.',
+              'Write the exact SQL condition that checks AVAILABLE or expired HELD seats atomically.',
+              'Explain how UI grace buffers (8 min UI vs 10 min backend) minimize late-payment races.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State admission control: "Drop or queue excess traffic at the edge so the database never enters lock thrashing."',
+              'State deadlock prevention: "Always lock multi-seat selections in sorted seat-ID order."',
+              'State oversell defense: "Enforce zero oversell with database constraints, never with application-only checks."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Bulkhead Isolation, Bitmap Broadcasts, and Anti-Bot Defense',
+        summary: 'At mega-event scale, isolate noisy neighbors, compress seat-map broadcasts to kilobytes, and enforce multi-layer bot fairness.',
+        sections: [
+          {
+            heading: 'Bulkhead Isolation and Compact Seat Maps',
+            rules: [
+              'Pre-provision dedicated compute, Redis, and database shards for Tier-1 mega-events so smaller events stay unaffected.',
+              'Represent 60,000 stadium seats as a 7.5 KB Seat Bitmap cached at the CDN edge.',
+              'Push incremental bitmap deltas every 1 to 2 seconds instead of querying the database per user refresh.'
+            ]
+          },
+          {
+            heading: 'Multi-Layer Anti-Bot and Fairness Controls',
+            rules: [
+              'Require pre-sale identity verification and issue cryptographically signed queue tokens at the edge.',
+              'Bind each waiting-room token to a single account and session to stop token sharing.',
+              'Enforce strict per-account ticket limits and rate limits at both edge WAF and booking API layers.'
+            ]
+          },
+          {
+            heading: 'When Not to Over-Engineer',
+            rules: [
+              'Do not enable a Virtual Waiting Room for normal low-demand events with steady traffic.',
+              'Do not run distributed two-phase commit across Postgres and Stripe. Use local ACID holds plus idempotent webhooks and auto-refunds.'
+            ]
+          }
+        ]
+      }
+    }
   }
 };

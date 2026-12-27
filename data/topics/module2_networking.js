@@ -540,7 +540,129 @@ spec:
         correctIndex: 1,
         explanation: 'DNS uses UDP for single-RTT speed, but falls back to TCP when the response is truncated (TC flag set), for AXFR/IXFR zone transfers, or when encrypted via DoT/DoH.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'DNS (Domain Name System)', definition: 'A distributed directory that maps domain names to IP addresses.' },
+        { term: 'Recursive Resolver', definition: 'A server that queries the DNS hierarchy for a client and caches the answer.' },
+        { term: 'Authoritative Nameserver', definition: 'The server that stores the primary DNS records for a domain.' },
+        { term: 'TTL (Time To Live)', definition: 'A timer in seconds that defines how long a resolver caches a DNS record.' },
+        { term: 'A / AAAA Record', definition: 'A DNS record that maps a hostname to an IPv4 or IPv6 address.' },
+        { term: 'CNAME / ALIAS Record', definition: 'A DNS record that points one hostname to another hostname.' },
+        { term: 'BGP Anycast', definition: 'A routing method where multiple datacenters advertise the same IP address.' }
+      ],
+      pass1: {
+        title: 'Core Function of DNS',
+        summary: 'DNS translates human-readable domain names into numeric IP addresses. Caching at each layer keeps lookups fast and protects authoritative servers.',
+        sections: [
+          {
+            heading: 'Why You Use DNS',
+            text: 'Network routers deliver packets only to numeric IP addresses. DNS lets users open a domain name instead of memorizing numbers. DNS also lets operators change server IP addresses without breaking client bookmarks.'
+          },
+          {
+            heading: 'Basic Lookup Procedure',
+            steps: [
+              'The browser checks its local DNS cache first.',
+              'If the entry is absent, the operating system sends a UDP query to the recursive resolver.',
+              'If the resolver has a valid cached record, it returns the IP address immediately.',
+              'On a cache miss, the resolver queries a root nameserver for the top-level domain.',
+              'The resolver queries the TLD nameserver to find the authoritative nameserver.',
+              'The authoritative nameserver returns the A or AAAA record with a TTL value.',
+              'The resolver caches the answer for the TTL duration and returns it to the client.'
+            ]
+          },
+          {
+            heading: 'Core Rules',
+            rules: [
+              'Use an A record for IPv4 addresses and an AAAA record for IPv6 addresses.',
+              'Do not place a CNAME record at the zone apex. Use an ALIAS or ANAME record instead.',
+              'DNS uses UDP port 53 for speed and switches to TCP port 53 when responses exceed the UDP size limit.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Traffic Routing and Failure Control',
+        summary: 'Use DNS routing policies to steer global users to nearby healthy regions. Guard against stale caches, negative caching, and resolver overload.',
+        sections: [
+          {
+            heading: 'Global Routing Selection',
+            rules: [
+              'Use Round-Robin DNS for basic multi-IP distribution. Do not expect automatic removal of dead servers.',
+              'Use GeoDNS with health checks to direct users to the nearest healthy region.',
+              'Enable EDNS Client Subnet so authoritative servers see the user subnet instead of only the resolver IP.',
+              'Use BGP Anycast when you need failover in seconds without waiting for DNS TTL expiration.'
+            ]
+          },
+          {
+            heading: 'Zero-Downtime Migration Procedure',
+            steps: [
+              'Lower the record TTL from 3600 seconds to 60 seconds at least 24 hours before the cutover.',
+              'Wait until all old cached records expire globally.',
+              'Update the A record to the new load balancer IP address.',
+              'Keep the old load balancer online until straggler traffic from non-compliant resolvers stops.',
+              'Raise the TTL back to 300 or 3600 seconds after traffic stabilizes.'
+            ]
+          },
+          {
+            heading: 'Production Failure Modes and Fixes',
+            rules: [
+              'Negative Caching: Resolvers cache NXDOMAIN errors for the SOA minimum duration. Keep the SOA minimum TTL short.',
+              'Kubernetes ndots Amplification: Default ndots:5 multiplies external DNS queries by 5x. Lower ndots to 2 and deploy NodeLocal DNSCache.',
+              'DNS Spoofing: Enable DNSSEC to sign DNS responses cryptographically and block forged records.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Procedure',
+        summary: 'In an interview, justify your DNS TTL choice, explain failover limits, and size authoritative query volume.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Place health-checked GeoDNS or BGP Anycast in front of regional load balancers.',
+              'Select a 60-second to 300-second TTL for dynamic endpoints and 3600 seconds for static assets.',
+              'State that DNS alone cannot guarantee sub-second failover because ISPs clamp TTLs.',
+              'Estimate authoritative QPS by dividing global resolver count by the chosen TTL.',
+              'Point DNS records to load balancers, never to individual application servers.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the failover window: "GeoDNS failover takes 1 to 3 minutes due to health checks and TTL caching."',
+              'State the cost tradeoff: "Dropping TTL from 300 seconds to 10 seconds multiplies authoritative DNS query bills by 30x."',
+              'State the Anycast tradeoff: "BGP Anycast fails over in seconds, but route changes can reset long TCP connections."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Tier-0 Resilience and Protocol Evolution',
+        summary: 'At large scale, treat DNS as a Tier-0 dependency. Eliminate single-provider outages and circular recovery dependencies.',
+        sections: [
+          {
+            heading: 'Multi-Provider and Control-Plane Isolation',
+            rules: [
+              'Delegate Tier-0 domains to two independent authoritative DNS providers in active-active mode.',
+              'Manage DNS records in Git with OctoDNS or Terraform so both providers stay synchronized.',
+              'Never host authoritative nameservers inside the same network that depends on them to recover.',
+              'Separate the DNS data plane from the control plane so live queries succeed during a control-plane freeze.'
+            ]
+          },
+          {
+            heading: 'Telemetry Steering and Modern Records',
+            rules: [
+              'Combine Real User Monitoring beacons with synthetic probes to steer each ASN to the fastest PoP.',
+              'Publish HTTPS and SVCB records so browsers discover HTTP/3 support during the first DNS lookup.',
+              'Account for DoH and DoT centralization when evaluating ISP-local CDN placement.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   cdn: {
@@ -1080,7 +1202,126 @@ export default {
         correctIndex: 1,
         explanation: 'Eliminating 1–2 transoceanic RTTs for TCP+TLS handshakes and reusing persistent edge-to-origin connections often shaves 150–300 ms off dynamic requests.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'CDN (Content Delivery Network)', definition: 'A global network of edge servers that cache and deliver content close to users.' },
+        { term: 'Edge PoP (Point of Presence)', definition: 'A local datacenter where CDN servers terminate user connections and store cached files.' },
+        { term: 'Origin Server', definition: 'The primary server or object store that holds the authoritative copy of content.' },
+        { term: 'Cache-Control', definition: 'An HTTP response header that defines where and how long a response stays cached.' },
+        { term: 'Origin Shield', definition: 'A mid-tier cache layer that funnels misses from all edge PoPs before they reach the origin.' },
+        { term: 'Request Collapsing', definition: 'A technique that merges concurrent edge misses for the same key into one origin request.' },
+        { term: 'Surrogate Key', definition: 'A logical tag on cached objects that allows instant group purging across all edge PoPs.' }
+      ],
+      pass1: {
+        title: 'Core Function of a CDN',
+        summary: 'A CDN places cached copies of content near users worldwide. It lowers network latency and absorbs most read traffic before it reaches the origin.',
+        sections: [
+          {
+            heading: 'Why You Use a CDN',
+            text: 'Light travels through fiber at a fixed speed. Sending data across an ocean takes 150 to 250 milliseconds per round trip. A CDN serves files from a nearby city in 10 to 30 milliseconds.'
+          },
+          {
+            heading: 'Pull CDN Request Procedure',
+            steps: [
+              'The user requests a static file or public API path.',
+              'DNS or BGP Anycast routes the request to the nearest edge PoP.',
+              'The edge PoP checks its local cache for the requested object.',
+              'On a cache hit, the edge PoP returns the object immediately.',
+              'On a cache miss, the edge PoP fetches the object from the origin server.',
+              'The edge PoP stores the object according to Cache-Control headers and responds to the user.'
+            ]
+          },
+          {
+            heading: 'Core Rules',
+            rules: [
+              'Use a Pull CDN for standard web assets, images, and public APIs.',
+              'Use a Push CDN for massive predictable files such as video libraries or game patches.',
+              'Set Cache-Control: private, no-store on every authenticated user response.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Cache Keys, Invalidation, and Origin Protection',
+        summary: 'Design clean cache keys to keep hit ratios high. Use Origin Shielding and Request Collapsing to stop viral traffic from overloading the origin.',
+        sections: [
+          {
+            heading: 'Cache Header and Invalidation Rules',
+            rules: [
+              'Append a content hash to static filenames and set max-age=31536000, immutable.',
+              'Use s-maxage to set a longer TTL on the CDN than on user browsers.',
+              'Add stale-while-revalidate so the CDN serves a slightly expired file while refreshing it in the background.',
+              'Use Surrogate Keys when you must purge groups of dynamic pages across all edge PoPs within milliseconds.'
+            ]
+          },
+          {
+            heading: 'Cache Key Normalization Procedure',
+            steps: [
+              'Allowlist only the query parameters that change the response, such as page or lang.',
+              'Strip marketing parameters such as utm_source and fbclid from the cache key.',
+              'Avoid Vary: User-Agent because it splits the cache into thousands of tiny buckets.',
+              'Strip untrusted headers such as X-Forwarded-Host at the edge to prevent web cache poisoning.'
+            ]
+          },
+          {
+            heading: 'Origin Defense and Dynamic Acceleration',
+            rules: [
+              'Enable Origin Shielding so 300 edge PoP misses turn into 1 origin fetch.',
+              'Enable Request Collapsing so concurrent misses at one PoP send only 1 upstream request.',
+              'Terminate TCP and TLS at the edge PoP even for uncacheable POST APIs to save transoceanic round trips.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Bandwidth Sizing',
+        summary: 'In an interview, calculate edge versus origin bandwidth, state exact Cache-Control headers, and explain how you protect private data.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Calculate total edge egress by multiplying concurrent users by average bitrate or payload size.',
+              'Multiply total egress by the miss rate (1 minus Cache Hit Ratio) to size origin bandwidth.',
+              'Add Origin Shielding when miss traffic or cloud egress fees remain high.',
+              'Specify content-hashed URLs for immutable assets and signed URLs or cookies for paid media.',
+              'Never cache HTTP 5xx error pages at the CDN edge.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the freshness tradeoff: "Semi-dynamic catalogs use s-maxage=60 with stale-while-revalidate=300 for zero miss spikes."',
+              'State the security boundary: "Personalized headers load via a private API call so the main HTML shell stays cached."',
+              'State the cost impact: "Raising effective origin hit ratio from 96% to 99.5% cuts cloud egress bills by 8x."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Multi-CDN Steering and Edge Compute',
+        summary: 'At massive scale, eliminate single-CDN outages and cloud egress traps. Match edge compute to stateless tasks and respect data gravity.',
+        sections: [
+          {
+            heading: 'Multi-CDN and Egress Economics',
+            rules: [
+              'Use RUM-driven DNS steering to route each ASN to the fastest healthy CDN provider.',
+              'Hash long-tail catalog items to primary and backup CDNs so multi-CDN does not fragment cache hit ratios.',
+              'Pair Origin Shielding with zero-egress object storage when cloud origin-fill costs dominate the budget.'
+            ]
+          },
+          {
+            heading: 'Edge Compute Boundaries',
+            rules: [
+              'Run stateless tasks such as JWT verification, bot filtering, and A/B bucketing inside edge isolates.',
+              'Do not run multi-query relational transactions from edge compute back to a single primary region.',
+              'Replicate read-heavy metadata to edge KV stores and route strongly consistent writes to the primary region.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'load-balancing': {
@@ -1624,7 +1865,118 @@ function pickBackendP2C(backends) {
         correctIndex: 1,
         explanation: 'DSR bypasses the load balancer on the asymmetric return path, multiplying the effective egress bandwidth of the load-balancing tier by 10x–50x.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Load Balancer', definition: 'A network tier that distributes incoming traffic across multiple healthy backend servers.' },
+        { term: 'L4 (Layer 4) Load Balancer', definition: 'A balancer that routes raw TCP or UDP connections using IP addresses and ports.' },
+        { term: 'L7 (Layer 7) Load Balancer', definition: 'A proxy that terminates TLS and routes requests using URLs, headers, or HTTP/2 streams.' },
+        { term: 'Health Check', definition: 'A periodic probe or passive error check that removes failed servers from the pool.' },
+        { term: 'P2C (Power of Two Choices)', definition: 'An algorithm that picks two random servers and routes to the less busy one.' },
+        { term: 'ECMP (Equal-Cost Multi-Path)', definition: 'A router method that spreads packets across multiple active-active L4 load balancers.' },
+        { term: 'DSR (Direct Server Return)', definition: 'An L4 mode where backend servers send large responses directly to clients, bypassing the balancer.' }
+      ],
+      pass1: {
+        title: 'Core Function of a Load Balancer',
+        summary: 'A load balancer spreads user traffic across many identical servers. It removes failed servers automatically so the service stays online.',
+        sections: [
+          {
+            heading: 'Why You Use a Load Balancer',
+            text: 'One server has fixed CPU, memory, and network limits. If that server crashes, the application stops working. A load balancer hides a fleet of servers behind one stable address.'
+          },
+          {
+            heading: 'Basic Routing Procedure',
+            steps: [
+              'The client sends a connection or HTTP request to the load balancer address.',
+              'The load balancer checks its list of healthy backend servers.',
+              'The load balancer selects one backend using a routing algorithm such as Round-Robin or Least Connections.',
+              'The load balancer forwards the request to the selected backend.',
+              'The backend returns the response to the client through the load balancer.'
+            ]
+          },
+          {
+            heading: 'Core Rules',
+            rules: [
+              'Use an L4 load balancer for raw TCP, UDP, or TLS passthrough at microsecond latency.',
+              'Use an L7 load balancer for URL path routing, TLS termination, and HTTP/2 or gRPC balancing.',
+              'Avoid sticky sessions for user authentication. Store session state in Redis or signed JWTs instead.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Production Hazards and Safe Deployments',
+        summary: 'Prevent HTTP/2 connection pinning, cascading health-check outages, and deployment 502 errors. Use P2C and outlier detection across distributed proxies.',
+        sections: [
+          {
+            heading: 'Key Failure Modes and Fixes',
+            rules: [
+              'HTTP/2 and gRPC Pinning: L4 balancers balance connections, not streams. Use an L7 proxy or client-side load balancing for gRPC.',
+              'Deep Health Checks: Never query the primary database inside /healthz. A short database slowdown will eject every healthy app server.',
+              'Distributed Herds: Global Least Connections causes multiple proxies to stampede one server. Use Power of Two Choices (P2C) instead.',
+              'Outlier Ejection Storms: Configure a 50% panic threshold so passive ejection never disables the entire fleet during a brownout.'
+            ]
+          },
+          {
+            heading: 'Zero-Downtime Shutdown Procedure',
+            steps: [
+              'Fail the readiness probe (/readyz) while keeping the liveness probe green.',
+              'Wait 5 to 10 seconds in a preStop hook so load balancers stop sending new requests.',
+              'Stop accepting new connections and allow in-flight requests to complete within the drain timeout.',
+              'Set the server HTTP keep-alive timeout slightly longer than the load balancer idle timeout.',
+              'Terminate the application process cleanly after all active requests finish.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Fleet Sizing',
+        summary: 'In an interview, choose L4 versus L7 explicitly, eliminate load-balancer single points of failure, and size proxy nodes for peak traffic.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Place Active-Active L4 balancers behind BGP ECMP to eliminate any single point of failure.',
+              'Place an auto-scaling L7 proxy tier (Envoy or ALB) behind L4 for TLS and smart routing.',
+              'Size L7 nodes against three limits: peak RPS, outbound Gbps, and TLS handshakes per second.',
+              'Provision nodes across at least 3 Availability Zones so losing 1 zone still handles 100% of peak traffic.',
+              'Use client-side load balancing or a service mesh for high-QPS internal east-west microservices.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the tier choice: "L4 handles raw packet scale and DDoS absorption, while L7 handles gRPC stream balancing and canary splits."',
+              'State the retry rule: "Enforce a 10% retry budget at the L7 proxy to prevent retry storms during outages."',
+              'State the gRPC rule: "Enable MaxConnectionAge with jitter so long-lived clients rebalance onto newly scaled pods."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Hyperscale Edge and Connection Economics',
+        summary: 'At extreme scale, bypass the load balancer on large return paths and keep L4 routing stateless. Control connection fan-out across large fleets.',
+        sections: [
+          {
+            heading: 'Stateless L4 and Direct Server Return',
+            rules: [
+              'Use Maglev consistent hashing so surviving L4 nodes route existing TCP flows to the same backend without shared state.',
+              'Enable Direct Server Return (DSR) for video or file downloads so large responses bypass the load balancer NIC.',
+              'Run eBPF/XDP packet processing (such as Katran) to handle millions of packets per second per CPU core.'
+            ]
+          },
+          {
+            heading: 'Large-Fleet Connection Control',
+            rules: [
+              'Calculate connection fan-out by multiplying frontend proxy count by backend pod count.',
+              'Use deterministic subsetting so each proxy connects to a balanced slice of backends instead of the entire fleet.',
+              'Use adaptive concurrency limits driven by live latency gradients instead of static connection caps.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'api-gateway-proxies': {
@@ -2162,7 +2514,119 @@ async function checkRateLimit(userId) {
         correctIndex: 1,
         explanation: 'Decoupling Data Plane from Control Plane ensures a Control Plane outage only freezes config updates rather than taking down live production traffic.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Forward Proxy', definition: 'A server that sits in front of clients to filter or hide outbound user traffic.' },
+        { term: 'Reverse Proxy', definition: 'A server that sits in front of backends to terminate TLS and hide internal servers.' },
+        { term: 'API Gateway', definition: 'A programmable reverse proxy that enforces authentication, rate limiting, routing, and telemetry.' },
+        { term: 'BFF (Backend for Frontend)', definition: 'A thin gateway tailored to one client type, such as mobile or web, that aggregates backend calls.' },
+        { term: 'Data Plane', definition: 'The runtime proxy nodes that process live user requests in memory.' },
+        { term: 'Control Plane', definition: 'The management system that stores, validates, and pushes routing rules to the data plane.' },
+        { term: 'Service Mesh', definition: 'An internal proxy layer that handles east-west microservice mTLS, retries, and tracing.' }
+      ],
+      pass1: {
+        title: 'Core Function of Proxies and API Gateways',
+        summary: 'An API Gateway provides one secure front door for microservices. It centralizes cross-cutting edge tasks so every service does not rebuild them.',
+        sections: [
+          {
+            heading: 'Why You Use an API Gateway',
+            text: 'Exposing dozens of internal microservices directly to mobile and web clients creates security and maintenance problems. An API Gateway handles TLS, authentication, rate limiting, and routing in one place.'
+          },
+          {
+            heading: 'Request Processing Procedure',
+            steps: [
+              'The external client sends an HTTPS request to the API Gateway.',
+              'The gateway terminates TLS and strips untrusted client identity headers.',
+              'The gateway verifies the JWT signature or API key.',
+              'The gateway checks the caller rate limit and injects a trace ID.',
+              'The gateway routes or translates the request to the target internal microservice.',
+              'The gateway compresses the response and returns it to the client.'
+            ]
+          },
+          {
+            heading: 'Core Rules',
+            rules: [
+              'Use a Forward Proxy to protect clients and a Reverse Proxy to protect backend servers.',
+              'Always strip client-supplied headers such as X-User-Id at the gateway before injecting trusted identity headers.',
+              'Use an API Gateway for north-south external traffic and a Service Mesh for east-west internal traffic.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'BFF Pattern, Distributed Rate Limits, and Anti-Patterns',
+        summary: 'Use client-specific BFFs to cut mobile round trips. Keep business logic out of the gateway and decouple the data plane from the control plane.',
+        sections: [
+          {
+            heading: 'BFF Aggregation Procedure',
+            steps: [
+              'The mobile client sends one request to the Mobile BFF.',
+              'The BFF fans out parallel calls to internal services over the fast datacenter network.',
+              'The BFF applies tight per-service timeouts so one slow dependency does not block the screen.',
+              'If a non-critical service times out, the BFF returns partial data instead of failing the request.',
+              'The BFF merges the results into one compact JSON response for the mobile client.'
+            ]
+          },
+          {
+            heading: 'Production Guardrails',
+            rules: [
+              'Keep the API Gateway free of domain business rules and direct database queries.',
+              'Verify JWTs locally with cached JWKS public keys to avoid an auth database lookup on every request.',
+              'Set a tight timeout on Redis rate-limit checks: fail closed on login endpoints and fail open on catalog reads.',
+              'Run the gateway data plane from in-memory config snapshots so a control-plane database crash does not stop traffic.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Boundary Placement',
+        summary: 'In an interview, state exactly what the gateway owns, justify any BFF layer, and state the latency budget explicitly.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Place the API Gateway behind the CDN and L4/L7 edge load balancers.',
+              'List the cross-cutting policies owned by the gateway: TLS, authN, rate limits, WAF, and routing.',
+              'Add a Mobile BFF only when mobile screens need parallel aggregation or smaller payloads than web.',
+              'Translate public REST/JSON at the gateway into internal gRPC calls when services use Protobuf.',
+              'State the gateway latency tax (typically 2 to 10 ms at p99) and its horizontal scaling plan.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the monolith boundary: "The gateway handles generic edge policies; microservices own all domain logic."',
+              'State the auth tradeoff: "Stateless JWTs verify in under 0.1 ms, but instant revocation requires short TTLs or a Redis denylist."',
+              'State the rate-limit tradeoff: "Local batched quota syncing cuts Redis load by 10x at the cost of small burst drift."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Blast-Radius Isolation and Zero-Trust Edge',
+        summary: 'At large scale, one shared gateway becomes a global single point of failure. Shard gateways by criticality and enforce zero-trust mTLS downstream.',
+        sections: [
+          {
+            heading: 'Cell Isolation and Safe Rollouts',
+            rules: [
+              'Separate Tier-0 checkout and auth gateways from Tier-2 analytics or webhook gateways to contain blast radius.',
+              'Validate every routing config change in CI and roll out xDS snapshots gradually (1%, 10%, 100%).',
+              'Run custom edge plugins inside sandboxed WebAssembly modules so a plugin bug cannot crash the proxy process.'
+            ]
+          },
+          {
+            heading: 'Zero-Trust Downstream Security',
+            rules: [
+              'Do not leave internal traffic unencrypted behind the gateway.',
+              'Re-encrypt downstream calls with short-lived mTLS certificates (SPIFFE/SPIRE) and signed internal identity tokens.',
+              'Do not add an API Gateway when a single monolith only needs a simple reverse proxy.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'tcp-udp-http': {
@@ -2681,7 +3145,118 @@ sysctl -w net.core.default_qdisc=fq`,
         correctIndex: 1,
         explanation: 'Loss-based algorithms like CUBIC overreact to random wireless packet drops and fill router buffers until they drop. BBR paces packets at the estimated bottleneck rate.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'TCP (Transmission Control Protocol)', definition: 'A connection-oriented transport protocol that guarantees ordered, lossless byte delivery.' },
+        { term: 'UDP (User Datagram Protocol)', definition: 'A connectionless transport protocol that sends low-overhead packets without delivery guarantees.' },
+        { term: 'RTT (Round-Trip Time)', definition: 'The time a packet takes to travel from client to server and back.' },
+        { term: 'HoL (Head-of-Line) Blocking', definition: 'A stall where one delayed or lost packet blocks unrelated data waiting behind it.' },
+        { term: 'QUIC', definition: 'A multiplexed, encrypted transport protocol built on UDP that powers HTTP/3.' },
+        { term: 'TIME_WAIT', definition: 'A 60-second TCP state where a closed socket holds its local port before reuse.' },
+        { term: 'BBR', definition: 'A congestion control algorithm that models path bandwidth and minimum RTT instead of reacting only to packet loss.' }
+      ],
+      pass1: {
+        title: 'Core Transport and HTTP Evolution',
+        summary: 'TCP guarantees reliable ordered delivery, while UDP favors low latency. HTTP evolved from 1.1 to 2 to 3 to cut handshake delays and remove blocking.',
+        sections: [
+          {
+            heading: 'TCP vs. UDP Selection',
+            text: 'Use TCP when every byte must arrive intact and in order, such as web pages, payments, and database queries. Use UDP when speed matters more than an occasional lost packet, such as live audio, video calls, and DNS.'
+          },
+          {
+            heading: 'Cold HTTPS Connection Procedure',
+            steps: [
+              'TCP completes a 3-way handshake (SYN, SYN-ACK, ACK) in 1 RTT.',
+              'TLS 1.3 completes encryption negotiation in 1 additional RTT (TLS 1.2 takes 2 RTTs).',
+              'The client sends the HTTP request and waits 1 RTT for the first response bytes.',
+              'With HTTP/3 over QUIC, transport and TLS 1.3 combine into 1 single RTT.',
+              'Persistent connection pools reuse open sockets to avoid repeating handshakes.'
+            ]
+          },
+          {
+            heading: 'HTTP Version Comparison',
+            rules: [
+              'HTTP/1.1 sends one request at a time per connection and forces browsers to open 6 parallel TCP connections.',
+              'HTTP/2 multiplexes many binary streams over one TCP connection and compresses headers with HPACK.',
+              'HTTP/3 runs over QUIC (UDP) so each stream recovers from packet loss independently.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Head-of-Line Blocking and Production TCP Pitfalls',
+        summary: 'HTTP/2 still suffers from TCP Head-of-Line blocking on lossy networks. In datacenters, pool connections and disable Nagle delays to prevent hidden stalls.',
+        sections: [
+          {
+            heading: 'Why HTTP/3 Beats HTTP/2 on Mobile Networks',
+            rules: [
+              'HTTP/2 shares one TCP byte stream, so one dropped packet stalls all multiplexed streams until retransmission.',
+              'QUIC implements stream reliability in user space over UDP, so a dropped packet pauses only its own stream.',
+              'QUIC identifies sessions with a 64-bit Connection ID so active connections survive Wi-Fi to 5G switches.',
+              'Allow only idempotent GET requests over QUIC 0-RTT early data to prevent replay attacks on writes.'
+            ]
+          },
+          {
+            heading: 'Production TCP Debugging Checklist',
+            steps: [
+              'Enable persistent HTTP Keep-Alive connection pools to prevent TIME_WAIT ephemeral port exhaustion.',
+              'Set TCP_NODELAY on latency-sensitive RPC sockets to eliminate 40 ms Nagle plus Delayed ACK stalls.',
+              'Raise net.core.somaxconn so connection bursts do not drop incoming SYN packets.',
+              'Enable Google BBR congestion control on internet-facing servers to maintain throughput on lossy links.',
+              'Configure TCP Keep-Alive probes to detect dead half-open peers behind NAT firewalls.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Protocol Selection and Latency Math',
+        summary: 'In an interview, calculate cold-start RTT savings, pick TCP or UDP with clear justification, and name specific TCP failure modes.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Count cold-start RTTs: TCP + TLS 1.3 + HTTP GET equals 3 RTTs (300 ms at 100 ms RTT).',
+              'Use persistent connection pooling between all internal microservices and databases.',
+              'Specify HTTP/3 (QUIC) at the mobile edge when users operate on lossy 4G/5G or switch networks often.',
+              'Specify Happy Eyeballs automatic fallback to HTTP/2 over TCP because some corporate firewalls block UDP 443.',
+              'Check ephemeral port limits whenever a service opens hundreds of short-lived connections per second.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the replay limit: "Enable 0-RTT only for safe idempotent GET requests, never for payment POST requests."',
+              'State the HTTP/2 trap: "Under 2% mobile packet loss, HTTP/2 over one TCP socket can perform worse than HTTP/1.1."',
+              'State the BBR win: "BBR replaces loss-based CUBIC to avoid cutting throughput on random wireless packet drops."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Split-Transport Architecture and Datacenter Tail Latency',
+        summary: 'At large scale, match the transport to the network segment. Terminate HTTP/3 at the edge and keep hardware-offloaded HTTP/2 inside datacenters.',
+        sections: [
+          {
+            heading: 'Edge HTTP/3 vs. Core HTTP/2',
+            rules: [
+              'Terminate HTTP/3 (QUIC) at global edge PoPs where last-mile RTT, packet loss, and IP switches are high.',
+              'Run HTTP/2 over TCP inside datacenters where RTT is under 0.5 ms and NIC TCP offloads cut CPU usage by 2x to 3x.',
+              'Use Connection-ID-aware L4 load balancers for QUIC instead of naive 5-tuple hashing.'
+            ]
+          },
+          {
+            heading: 'Datacenter Congestion and Queue Control',
+            rules: [
+              'Prevent router bufferbloat so queueing delays do not inflate p99.9 RPC latency.',
+              'Use Explicit Congestion Notification (ECN) and DCTCP inside datacenters to signal congestion before packets drop.',
+              'Advertise HTTP/3 via DNS HTTPS records and Alt-Svc headers so clients upgrade without an extra round trip.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'api-styles': {
@@ -3201,7 +3776,118 @@ const authorLoader = new DataLoader(async (authorIds) => {
         correctIndex: 1,
         explanation: 'gRPC propagates the remaining deadline in HTTP/2 headers across every hop, preventing "zombie" downstream work after an upstream client has already timed out.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'REST', definition: 'A resource-oriented HTTP API style that uses standard verbs, status codes, and typically JSON payloads.' },
+        { term: 'GraphQL', definition: 'A typed query language over HTTP that lets clients request exact nested fields in one call.' },
+        { term: 'gRPC', definition: 'A high-performance RPC framework that uses binary Protocol Buffers over HTTP/2.' },
+        { term: 'Protobuf (Protocol Buffers)', definition: 'A compact binary schema format that encodes fields with numeric tags instead of text names.' },
+        { term: 'Idempotency Key', definition: 'A client-generated unique token that ensures retried POST requests execute only once.' },
+        { term: 'DataLoader', definition: 'A per-request utility that batches and deduplicates GraphQL resolver lookups.' },
+        { term: 'Cursor Pagination', definition: 'A pagination method using an opaque pointer to fetch the next slice without scanning skipped rows.' }
+      ],
+      pass1: {
+        title: 'Core Function of REST, GraphQL, and gRPC',
+        summary: 'Each API style fits a different communication boundary. REST favors universal HTTP caching, GraphQL favors flexible UI queries, and gRPC favors binary speed.',
+        sections: [
+          {
+            heading: 'How the Three Styles Differ',
+            text: 'REST models resources as URLs such as /orders/42 and uses standard HTTP methods. GraphQL exposes one /graphql endpoint where clients select exact nested fields. gRPC compiles .proto schemas into fast binary RPC calls over HTTP/2.'
+          },
+          {
+            heading: 'Basic Selection Procedure',
+            steps: [
+              'Choose REST with JSON for public developer APIs and CDN-cacheable resources.',
+              'Choose GraphQL when diverse mobile and web UIs need flexible nested data in one round trip.',
+              'Choose gRPC with Protobuf for fast internal service-to-service communication and streaming.',
+              'Use standard HTTP status codes in REST: 2xx for success, 4xx for client errors, and 5xx for server errors.',
+              'Require an Idempotency-Key header on non-idempotent POST endpoints such as payments.'
+            ]
+          },
+          {
+            heading: 'Core Rules',
+            rules: [
+              'REST GET, PUT, and DELETE are idempotent; POST is not idempotent by default.',
+              'Protobuf is 3x to 10x smaller on the wire than JSON because it sends numeric field tags instead of repeated strings.',
+              'Use cursor pagination instead of OFFSET/LIMIT on live feeds to avoid duplicates and slow deep scans.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Production Hazards and Schema Evolution',
+        summary: 'Guard GraphQL against N+1 queries and deep query attacks. Enforce strict backward-compatible schema rules for zero-downtime deployments.',
+        sections: [
+          {
+            heading: 'GraphQL Production Controls',
+            rules: [
+              'Use a per-request DataLoader to batch N+1 resolver lookups into one database query.',
+              'Enforce maximum query depth, static complexity budgets, and execution timeouts to block cyclic DoS queries.',
+              'Use Persisted Queries over HTTP GET in production to allowlist safe queries and restore CDN caching.',
+              'Inspect the GraphQL JSON errors array in monitoring because failed GraphQL queries still return HTTP 200 OK.'
+            ]
+          },
+          {
+            heading: 'Safe Schema Evolution Procedure',
+            steps: [
+              'In REST, add only optional fields and version breaking changes via URL path or date headers.',
+              'In Protobuf, never reuse or change the type of an existing field tag number.',
+              'Mark deleted Protobuf field numbers as reserved so old and new binaries never misread bytes.',
+              'Set explicit deadlines on every gRPC call so downstream services abort work after the caller times out.',
+              'Use L7 load balancers or client-side load balancing for gRPC because it runs over persistent HTTP/2 connections.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview API Design Checklist',
+        summary: 'In an interview, assign each protocol to its right network boundary instead of picking one style for the entire system.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Expose REST + OpenAPI at the public edge for universal client support and native CDN caching.',
+              'Add GraphQL (with Persisted Queries and DataLoader) only if complex UIs suffer from severe over-fetching.',
+              'Use gRPC + Protobuf behind the API Gateway for internal east-west microservices.',
+              'Define cursor-based pagination and Idempotency-Key headers on write endpoints explicitly.',
+              'Note that browsers cannot speak native gRPC directly and require gRPC-Web or REST/GraphQL at the edge.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the caching tradeoff: "REST GET caches natively on CDNs; default GraphQL POST bypasses HTTP caches."',
+              'State the gRPC win: "gRPC cuts serialization CPU by 5x to 10x and propagates deadlines across service hops."',
+              'State the pagination rule: "Cursor pagination stays O(1) at page 1,000 and prevents skipped items on live inserts."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Polyglot Governance and Federation at Scale',
+        summary: 'At 100+ microservices, schema drift causes more outages than code bugs. Automate breaking-change checks in CI and manage federation boundaries carefully.',
+        sections: [
+          {
+            heading: 'Automated Contract Governance',
+            rules: [
+              'Run buf breaking for Protobuf, oasdiff for OpenAPI, and rover checks for GraphQL on every pull request.',
+              'Block any merge that introduces a wire-breaking schema change across rolling deployments.',
+              'Standardize error codes and trace propagation across REST, GraphQL, and gRPC observability dashboards.'
+            ]
+          },
+          {
+            heading: 'Federation and Over-Engineering Limits',
+            rules: [
+              'Use GraphQL Federation (such as Apollo Router) only when many teams must compose one unified client graph.',
+              'Watch for distributed query-planning latency and unclear team ownership on shared GraphQL entities.',
+              'Do not introduce GraphQL or gRPC for a small team with a simple CRUD web app; plain REST is faster to ship.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'realtime-protocols': {
@@ -3719,6 +4405,117 @@ function getReconnectDelayMs(attempt, baseMs = 500, maxMs = 30000) {
         correctIndex: 1,
         explanation: 'HTTP/1.1’s 6-connection-per-origin browser limit is quickly exhausted by persistent SSE streams; HTTP/2 and HTTP/3 multiplex 100+ streams over 1 connection.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Short Polling', definition: 'A pattern where the client repeatedly calls an HTTP endpoint on a fixed timer.' },
+        { term: 'Long Polling', definition: 'A pattern where the server holds an HTTP request open until new data arrives or a timeout occurs.' },
+        { term: 'SSE (Server-Sent Events)', definition: 'A one-way persistent HTTP stream (text/event-stream) that pushes events from server to client.' },
+        { term: 'WebSocket', definition: 'A full-duplex persistent TCP protocol upgraded from HTTP for two-way low-overhead messaging.' },
+        { term: 'Pub/Sub Broker', definition: 'A messaging layer such as Redis Pub/Sub or NATS that routes live events across gateway servers.' },
+        { term: 'Backpressure', definition: 'Flow control that prevents slow clients from filling server memory buffers and causing crashes.' },
+        { term: 'WebRTC', definition: 'A UDP-based protocol for sub-100ms peer-to-peer or routed real-time audio, video, and data.' }
+      ],
+      pass1: {
+        title: 'Core Real-Time Delivery Protocols',
+        summary: 'Standard HTTP requires the client to speak first. Real-time protocols let servers push live updates in milliseconds.',
+        sections: [
+          {
+            heading: 'Choosing the Right Protocol',
+            text: 'Match the protocol to message direction. Use SSE when only the server pushes updates, such as AI token streaming, notifications, or stock tickers. Use WebSockets when both client and server send frequent messages, such as chat or collaborative editing.'
+          },
+          {
+            heading: 'Protocol Upgrade and Streaming Procedure',
+            steps: [
+              'For SSE, the browser opens one persistent HTTP GET with Accept: text/event-stream.',
+              'The server writes event chunks with sequence IDs over the open HTTP response.',
+              'If the SSE link drops, the browser reconnects automatically and sends Last-Event-ID.',
+              'For WebSockets, the client sends an HTTP Upgrade: websocket request.',
+              'The server replies with 101 Switching Protocols and switches to two-way binary or text frames.'
+            ]
+          },
+          {
+            heading: 'Core Rules',
+            rules: [
+              'Serve SSE over HTTP/2 or HTTP/3 to avoid the HTTP/1.1 limit of 6 connections per browser domain.',
+              'Use Long Polling only when legacy proxies block persistent streams or updates are rare.',
+              'Do not default to WebSockets when one-way SSE plus standard HTTP POST meets the requirement.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Scaling Stateful Connections and Reliability',
+        summary: 'Persistent connections tie users to specific server memory. Decouple connection gateways from business logic and pair Pub/Sub with durable storage.',
+        sections: [
+          {
+            heading: 'Horizontal Fan-Out Procedure',
+            steps: [
+              'Isolate persistent sockets inside a thin, rarely deployed Real-Time Gateway tier.',
+              'When User A connects to Gateway 1, Gateway 1 subscribes to User A or Room 42 on Redis Pub/Sub.',
+              'When User B sends a message, Gateway 2 writes it to durable storage with a sequence ID.',
+              'Gateway 2 publishes the event to Redis Pub/Sub for live delivery.',
+              'Gateway 1 receives the Pub/Sub event and pushes it down User A’s open socket.'
+            ]
+          },
+          {
+            heading: 'Production Reliability Guardrails',
+            rules: [
+              'Send Ping/Pong heartbeats every 25 to 30 seconds to detect half-open sockets and prevent NAT idle drops.',
+              'Use Exponential Backoff with Full Jitter on client reconnects to prevent thundering-herd reconnect storms.',
+              'Never rely on Redis Pub/Sub alone for durability; fetch missed sequence IDs from durable storage on reconnect.',
+              'Cap per-client outbound buffers (for example, 64 KB) and drop stale updates or disconnect slow clients to prevent OOM crashes.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Architecture and Connection Sizing',
+        summary: 'In an interview, budget per-socket RAM, separate stateful gateways from stateless APIs, and explain gap recovery on disconnects.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Choose SSE over HTTP/2 for one-way push or WebSockets for two-way chat and collaboration.',
+              'Budget 40 to 60 KB of RAM per open TLS socket (1 million connections need roughly 50 GB raw RAM).',
+              'Separate the stateful Real-Time Gateway from stateless business microservices.',
+              'Combine Redis Pub/Sub or NATS for live fan-out with a durable store (DB, Kafka, or Redis Streams) for replay.',
+              'Explain reconnect jitter, Ping/Pong heartbeats, and sequence-based catch-up after mobile tunnel drops.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the durability limit: "Redis Pub/Sub is fire-and-forget; sequence IDs in durable storage recover missed messages."',
+              'State the TCP limit: "WebSockets still suffer TCP Head-of-Line blocking; use WebRTC over UDP for live voice and video."',
+              'State the deploy rule: "Keep business logic out of gateway servers so daily deploys do not drop live sockets."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Million-Connection Tuning and Fan-Out Control',
+        summary: 'At millions of concurrent users, kernel memory, celebrity fan-out storms, and rolling gateway deployments become the primary bottlenecks.',
+        sections: [
+          {
+            heading: 'C10M Runtime and Staggered Draining',
+            rules: [
+              'Use event-driven runtimes (Go, Rust Tokio, Elixir, Netty, or epoll loops) instead of one thread per connection.',
+              'Raise OS file-descriptor limits (ulimit -n) and TCP listen backlogs on gateway hosts.',
+              'Drain gateways during deploys by sending staggered RECONNECT control frames (for example, 5% of clients per second).'
+            ]
+          },
+          {
+            heading: 'Presence and Celebrity Room Limits',
+            rules: [
+              'Do not broadcast online presence to 500,000 room members; subscribe only to users visible in the active viewport.',
+              'Use tiered regional fan-out routers and batch typing or presence indicators every few seconds.',
+              'Do not run persistent real-time infrastructure when simple 30-second HTTP polling satisfies the product SLA.'
+            ]
+          }
+        ]
+      }
+    }
   }
 };

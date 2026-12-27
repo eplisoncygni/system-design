@@ -2583,6 +2583,134 @@ Egress = 6,000 QPS * 1 KB = 6 MB/s ≈ 48 Mbps (trivial!)`,
         correctIndex: 1,
         explanation: '80 writes/s and 600 GB are well within a single vertical Postgres primary’s comfort zone (<5k writes/s, <5 TB). Avoid premature sharding!'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'DAU (Daily Active Users)', definition: 'The count of unique users who use a system in one day.' },
+        { term: 'QPS (Queries Per Second)', definition: 'The count of read or write requests a system processes each second.' },
+        { term: 'Peak QPS', definition: 'The highest request rate during busy hours, usually 2x to 3x average QPS.' },
+        { term: 'Working Set', definition: 'The active subset of data that a system reads frequently and keeps in RAM.' },
+        { term: 'Bandwidth (Egress / Ingress)', definition: 'The rate of data moving out of or into a network interface, measured in bits per second.' },
+        { term: 'Replication Factor', definition: 'The number of copies of each data item stored across separate nodes for durability.' },
+        { term: 'Headroom', definition: 'Reserved unused CPU, RAM, or disk capacity that protects a node during traffic spikes.' },
+        { term: 'Binding Constraint', definition: 'The single resource limit (CPU, RAM, disk, or network) that forces an architectural change first.' }
+      ],
+      pass1: {
+        title: 'Core Constants and the Four-Step Estimate',
+        summary: 'Back-of-the-envelope math finds the right order of magnitude for traffic, storage, cache RAM, and bandwidth.',
+        sections: [
+          {
+            heading: 'Why Rough Math Matters',
+            text: 'Rough math prevents two costly errors. It stops you from building a complex cluster for small data, and it exposes network limits before you write code.'
+          },
+          {
+            heading: 'Six Constants to Memorize',
+            rules: [
+              'Round 1 day (86,400 seconds) to 100,000 (10^5) seconds for fast QPS division.',
+              'Round 5 years (1,825 days) to 2,000 days for fast storage totals.',
+              'Remember that 1 million items of 1 KB equal 1 GB.',
+              'Multiply average QPS by 2x to 3x to estimate normal peak QPS.',
+              'Multiply bytes per second by 8 to convert MB/s into Mbps or GB/s into Gbps.',
+              'Use standard payload sizes: 500 B for a text row, 300 KB for a web photo, and 50 MB for one minute of video.'
+            ]
+          },
+          {
+            heading: 'Four-Step Estimation Procedure',
+            steps: [
+              'Multiply DAU by actions per user and divide by 10^5 to get average QPS.',
+              'Multiply average QPS by 3 to get peak QPS.',
+              'Multiply daily writes by average record size and by 2,000 days for 5-year storage.',
+              'Take 20% of one day of read data to estimate hot cache RAM.',
+              'Multiply peak QPS by payload size and by 8 to get peak network bandwidth in bits per second.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Single-Node Ceilings and Real-World Multipliers',
+        summary: 'Compare raw estimates against single-node hardware limits. Include replication, index overhead, and free-space headroom before sizing clusters.',
+        sections: [
+          {
+            heading: 'Single-Node Hardware Ceilings',
+            rules: [
+              'One stateless web server (4 to 8 vCPU) handles about 1,000 to 5,000 JSON API requests per second.',
+              'One relational database primary (NVMe SSD) handles about 1,000 to 5,000 writes per second and 2 to 5 TB comfortably.',
+              'One Redis shard handles about 80,000 to 100,000 small operations per second and holds 32 to 128 GB of RAM.',
+              'One standard cloud network interface (NIC) handles 1 to 10 Gbps (125 MB/s to 1.25 GB/s).'
+            ]
+          },
+          {
+            heading: 'Apply Production Multipliers',
+            steps: [
+              'Multiply raw storage by 3 when the system uses 3-way replication.',
+              'Add 30% to 100% storage overhead for database B-Tree indexes, or divide by 3x to 5x for compressed text.',
+              'Multiply required disk and CPU capacity by 1.5x to 2x so utilization stays below 70%.',
+              'Check NIC bandwidth for large cache values so network limits do not stall low-CPU nodes.'
+            ]
+          },
+          {
+            heading: 'Peak Traffic and Hot-Key Skew',
+            text: 'Daily averages hide prime-time peaks and viral hot keys. Size compute clusters for 3x peak QPS, and protect hot keys with caching or sharded counters.'
+          }
+        ]
+      },
+      pass3: {
+        title: 'Three-Minute Whiteboard Estimation',
+        summary: 'Spend two to three minutes on clean rounded math, then tie every number directly to a component on your diagram.',
+        sections: [
+          {
+            heading: 'Whiteboard Execution Steps',
+            steps: [
+              'State your rounding rules aloud before you write the first equation.',
+              'Compute average and peak read and write QPS to decide if one database primary suffices.',
+              'Compute 5-year storage to decide between one SQL node, sharding, or object storage.',
+              'Compute peak egress bandwidth in Gbps whenever the system serves images, audio, or video.',
+              'Link each result to a box: do not shard if writes stay under 1,000 QPS and storage stays under 2 TB.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'Simplicity vs Sharding: "Writes are 120 QPS and 5-year storage is 3 TB, so one SQL primary with replicas avoids sharding complexity."',
+              'CDN Justification: "Peak image egress reaches 24 Gbps, so we serve media from S3 behind a CDN instead of application servers."',
+              'Bits vs Bytes Check: "Always multiply MB/s by 8 to compare against a 1 Gbps or 10 Gbps NIC limit."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Binding Constraints and Cloud Unit Economics',
+        summary: 'Skip mechanical checklists and identify the single binding constraint first. Use cloud unit costs to drive storage tiering.',
+        sections: [
+          {
+            heading: 'Identify the Binding Constraint First',
+            rules: [
+              'For video or image platforms, calculate CDN egress bandwidth and transcoding cost before metadata QPS.',
+              'For real-time chat systems, calculate concurrent TCP socket RAM (10 to 50 KB per connection) before disk storage.',
+              'For telemetry pipelines, calculate write IOPS, compression ratios, and retention tiering first.'
+            ]
+          },
+          {
+            heading: 'Cloud Unit Cost Benchmarks',
+            rules: [
+              'Cold archive storage (S3 Glacier) costs about $1 to $4 per TB per month.',
+              'Object storage (S3 Standard) costs about $23 per TB per month.',
+              'Block SSD storage (EBS) costs about $80 per TB per month.',
+              'Managed RAM (Redis) costs about $5,000 to $10,000 per TB per month, roughly 200x object storage.',
+              'Network egress costs about $0.01 to $0.08 per GB, making bandwidth the top bill for media systems.'
+            ]
+          },
+          {
+            heading: 'Cost-Driven Storage Tiering',
+            steps: [
+              'Keep only the active 1% to 20% working set in expensive RAM or NVMe SSD.',
+              'Move warm data (30 to 90 days) to compressed object storage.',
+              'Move compliance archives (1 to 5 years) to cold archive storage to cut monthly costs by over 90%.'
+            ]
+          }
+        ]
+      }
+    }
   }
 };

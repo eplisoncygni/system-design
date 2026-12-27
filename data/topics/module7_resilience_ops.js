@@ -603,7 +603,135 @@ return { allowed, math.floor(tokens) }`,
         correctIndex: 2,
         explanation: 'Adaptive concurrency limiters monitor RTT inflation and automatically shrink max in-flight concurrency when downstream latency degrades, protecting servers regardless of static RPS guesses.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Rate Limiter', definition: 'A component that controls the number of requests a client sends in a time window.' },
+        { term: 'Quota', definition: 'The maximum number of requests or cost units allowed for a key.' },
+        { term: 'Token Bucket', definition: 'An algorithm that adds tokens at a fixed rate and removes tokens for each request.' },
+        { term: 'Sliding Window Counter', definition: 'An algorithm that estimates rolling traffic from the previous and current window counters.' },
+        { term: 'HTTP 429', definition: 'A standard response code that tells a client it exceeded its rate limit.' },
+        { term: 'Lua Script', definition: 'A small program that runs atomically inside Redis in one network round-trip.' },
+        { term: 'Concurrency Limiter', definition: 'A control that caps the number of active in-flight requests at one time.' }
+      ],
+      pass1: {
+        title: 'Core Function of a Rate Limiter',
+        summary: 'A rate limiter restricts client traffic to safe levels. It protects servers from overload, abuse, and unfair usage.',
+        sections: [
+          {
+            heading: 'Why You Use a Rate Limiter',
+            text: 'Servers have fixed CPU, memory, and database connections. Unlimited traffic spikes crash the system for all users. A rate limiter rejects excess requests early.'
+          },
+          {
+            heading: 'Basic Request Check Procedure',
+            steps: [
+              'The API gateway receives a request from a client.',
+              'The gateway extracts the rate-limit key, such as API key or user ID.',
+              'The gateway checks the remaining quota for that key.',
+              'If quota remains, the gateway reduces the counter and forwards the request.',
+              'If no quota remains, the gateway returns HTTP 429 with a Retry-After header.'
+            ]
+          },
+          {
+            heading: 'Core Placement Rules',
+            rules: [
+              'Place coarse IP limits at the CDN or edge to block unauthenticated floods.',
+              'Place per-user and per-API-key limits at the API gateway.',
+              'Return HTTP 429, not HTTP 500, when a client exceeds its quota.',
+              'Do not store counters only in local server memory across a multi-node fleet.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Algorithms, Atomicity, and Failure Modes',
+        summary: 'Choose an O(1) memory algorithm for scale. Use atomic Redis operations and define clear failure policies.',
+        sections: [
+          {
+            heading: 'Algorithm Selection',
+            rules: [
+              'Use Token Bucket for general APIs that allow short bursts and weighted request costs.',
+              'Use Leaky Bucket to smooth bursts into a steady flow for fragile downstream services.',
+              'Use Sliding Window Counter to prevent 2x boundary spikes with O(1) memory per key.',
+              'Avoid Sliding Window Log at high traffic because it stores every timestamp in O(N) memory.'
+            ]
+          },
+          {
+            heading: 'Atomic Distributed Enforcement Procedure',
+            steps: [
+              'Send the key, capacity, refill rate, and cost to a Redis Lua script.',
+              'Read the current time inside Redis with the TIME command.',
+              'Calculate refilled tokens and cap the value at bucket capacity.',
+              'Subtract the request cost if enough tokens exist.',
+              'Save the updated state with a TTL and return the decision in one round-trip.'
+            ]
+          },
+          {
+            heading: 'Failure Policies and Concurrency Control',
+            rules: [
+              'Set a short timeout of 5 to 15 milliseconds on Redis rate-limit calls.',
+              'Use Fail-Open with a local fallback limiter on revenue paths such as checkout or search.',
+              'Use Fail-Closed on abuse or cost-sensitive paths such as login, SMS OTP, and paid AI calls.',
+              'Pair a Rate Limiter with a Concurrency Limiter so slow endpoints do not exhaust worker threads.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Procedure',
+        summary: 'Size memory and Redis throughput explicitly. Address distributed race conditions, clock skew, and failure policy.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Identify the rate-limit key, such as user ID, API key, or IP plus endpoint.',
+              'Select Token Bucket or Sliding Window Counter and state its O(1) memory cost.',
+              'Calculate Redis RAM by multiplying active keys in the window by 200 bytes.',
+              'Calculate required Redis shards from peak RPS divided by 80,000 ops per shard.',
+              'Specify Redis Lua with Redis TIME to prevent race conditions and clock skew.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the failure policy: "Checkout fails open to a local limiter; login fails closed."',
+              'State the persistence rule: "Disable synchronous Redis disk writes because counters are short-lived."',
+              'State the hot-key fix: "Lease small token batches locally to cut Redis calls by 50x."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Multi-Region Quotas and Adaptive Load Shedding',
+        summary: 'Avoid cross-region calls on the request path. Combine static tenant quotas with adaptive backend concurrency limits.',
+        sections: [
+          {
+            heading: 'Multi-Region and Hot-Tenant Architecture',
+            rules: [
+              'Enforce quotas in a local regional Redis cluster instead of calling remote regions synchronously.',
+              'Run a background coordinator every 1 to 5 seconds to rebalance unused regional quota slices.',
+              'Use local gateway token leasing for mega-tenants so one key does not saturate a Redis shard.'
+            ]
+          },
+          {
+            heading: 'Adaptive Concurrency and Priority Shedding',
+            rules: [
+              'Use adaptive concurrency limiting based on minimum RTT to shrink limits when latency rises.',
+              'Shed low-priority traffic such as analytics before shedding critical checkout or payment requests.',
+              'Charge expensive GraphQL or AI queries by estimated compute cost instead of raw request count.'
+            ]
+          },
+          {
+            heading: 'When Not to Rely on Static RPS Limits',
+            rules: [
+              'Do not rely only on static RPS numbers to protect a backend during latency regressions.',
+              'Separate edge tenant rate limiting from internal backend load shedding.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'circuit-breakers-bulkheads': {
@@ -1191,7 +1319,133 @@ clusters:
         correctIndex: 2,
         explanation: 'Static stability avoids triggering new work or unscaled queries during a failure; pre-warmed static payloads or clean omission require zero extra compute under load.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Circuit Breaker', definition: 'A state machine that stops calls to a failing dependency until it recovers.' },
+        { term: 'Bulkhead', definition: 'An isolated pool of threads, semaphores, or servers that limits failure blast radius.' },
+        { term: 'Graceful Degradation', definition: 'A mode where the system disables non-critical features to keep core functions online.' },
+        { term: 'Outlier Detection', definition: 'A proxy rule that removes one unhealthy backend host from the load-balancing pool.' },
+        { term: 'Static Stability', definition: 'A design that keeps serving traffic with pre-computed data during a dependency outage.' },
+        { term: 'Cell', definition: 'An independent copy of the application stack that serves a fixed subset of tenants.' },
+        { term: 'Shuffle Sharding', definition: 'A method that assigns each tenant a random subset of workers to reduce shared fate.' }
+      ],
+      pass1: {
+        title: 'Core Function of Circuit Breakers and Bulkheads',
+        summary: 'Slow dependencies block caller resources and cause cascading outages. Circuit breakers fail fast, and bulkheads isolate failures.',
+        sections: [
+          {
+            heading: 'Why Slow Dependencies Are Dangerous',
+            text: 'A hanging downstream service holds caller threads and connections open until timeouts expire. When all threads block, healthy features on the same server also fail.'
+          },
+          {
+            heading: 'Circuit Breaker State Procedure',
+            steps: [
+              'In the CLOSED state, the caller sends requests normally and counts failures.',
+              'When the failure rate exceeds the threshold, the breaker switches to OPEN.',
+              'In the OPEN state, the caller skips the network call and returns a fallback immediately.',
+              'After a cooldown timer expires, the breaker switches to HALF-OPEN.',
+              'The breaker sends a few probe requests to test recovery.',
+              'If probes succeed, the breaker returns to CLOSED; if probes fail, it returns to OPEN.'
+            ]
+          },
+          {
+            heading: 'Core Isolation Rules',
+            rules: [
+              'Use a Circuit Breaker to stop sending traffic to a failing service.',
+              'Use a Bulkhead to cap how many workers one dependency can consume.',
+              'Use Graceful Degradation to hide soft features or serve cached data when they fail.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Production Configuration and Safe Fallbacks',
+        summary: 'Configure volume guards and jitter to avoid false trips. Use static fallbacks that do not overload secondary databases.',
+        sections: [
+          {
+            heading: 'Bulkhead and Breaker Controls',
+            rules: [
+              'Use Thread-Pool Bulkheads for blocking I/O runtimes that need hard thread interruption.',
+              'Use Semaphore Bulkheads for async runtimes such as Go, Node.js, and Envoy.',
+              'Set a minimum call volume (such as 20 calls) so low traffic does not false-trip the breaker.',
+              'Add random jitter to the OPEN cooldown timer so caller pods do not probe simultaneously.',
+              'Cap Envoy Outlier Detection with max_ejection_percent at 50% to prevent total host ejection.'
+            ]
+          },
+          {
+            heading: 'Safe Fallback Procedure',
+            steps: [
+              'Classify each downstream dependency as hard (checkout) or soft (recommendations).',
+              'Pre-compute generic fallback data in the background and store it in CDN or local memory.',
+              'When a soft dependency breaker opens, serve the static data or omit the widget.',
+              'When a hard dependency fails, return a clear error instead of faking success.'
+            ]
+          },
+          {
+            heading: 'Failure Modes to Avoid',
+            rules: [
+              'Never place an unbounded queue in front of a bulkhead pool.',
+              'Never fall back from a failed microservice to a heavy live SQL query on the primary database.',
+              'Never share one connection pool between slow background jobs and critical checkout APIs.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Procedure',
+        summary: 'Size bulkhead pools with Little’s Law. State dependency criticality, breaker thresholds, and static fallback plans.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Separate hard dependencies from soft dependencies on the architecture diagram.',
+              'Calculate normal concurrency with Little’s Law: RPS multiplied by p99 latency in seconds.',
+              'Set the bulkhead limit to 2x or 3x normal concurrency with a small bounded queue.',
+              'Specify the Circuit Breaker failure-rate threshold, minimum call volume, and jittered cooldown.',
+              'Define a statically stable fallback for every soft dependency.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the utilization tradeoff: "Bulkheads leave some workers idle to guarantee isolation."',
+              'State the completeness tradeoff: "A partial page in 50 ms beats a 30-second timeout."',
+              'State the fallback rule: "We serve pre-warmed CDN data so fallbacks never load the database."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Cellular Architecture and Blast-Radius Math',
+        summary: 'Extend bulkheads to the infrastructure tier. Bound multi-tenant impact with Cells, Shuffle Sharding, and brownout switches.',
+        sections: [
+          {
+            heading: 'Datacenter-Scale Isolation',
+            rules: [
+              'Partition the stack into independent Cells so a bad deploy or tenant affects only one cell.',
+              'Use Shuffle Sharding to map each tenant to K random workers out of N total workers.',
+              'Keep the data plane statically stable so it routes traffic even if the control plane fails.'
+            ]
+          },
+          {
+            heading: 'Operational Brownouts and Testing',
+            rules: [
+              'Maintain zero-deploy brownout feature flags to shed non-critical CPU load within seconds.',
+              'Test fallback paths continuously with chaos experiments so they do not fail during real outages.'
+            ]
+          },
+          {
+            heading: 'When Not to Add Dynamic Fallbacks',
+            rules: [
+              'Do not build complex dynamic fallback code that only runs during rare outages.',
+              'Do not add fallback success responses to transactional writes such as payments or inventory.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'retries-backpressure': {
@@ -1775,7 +2029,133 @@ func callDownstream(ctx context.Context, budget *RetryBudget, req Request) (Resp
         correctIndex: 1,
         explanation: 'Saturated FIFO queues waste 100% of worker CPU on requests that already timed out. LIFO + CoDel preserves high goodput by prioritizing fresh work and shedding expired items immediately.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Timeout', definition: 'The maximum time a caller waits for a response before cancelling the attempt.' },
+        { term: 'Idempotency Key', definition: 'A unique client identifier that ensures retried writes execute only once.' },
+        { term: 'Exponential Backoff', definition: 'A retry delay schedule that doubles the wait time after each failed attempt.' },
+        { term: 'Jitter', definition: 'A random adjustment added to retry delays to prevent synchronized client bursts.' },
+        { term: 'Retry Budget', definition: 'A fleet-wide cap that limits retries to a small percentage of normal requests.' },
+        { term: 'Deadline Propagation', definition: 'Forwarding the remaining end-to-end time budget across every service hop.' },
+        { term: 'Backpressure', definition: 'A signal from a busy receiver that tells senders to slow down or stop.' },
+        { term: 'Goodput', definition: 'The rate of valid responses delivered before the client deadline expires.' }
+      ],
+      pass1: {
+        title: 'Core Function of Timeouts, Retries, and Backpressure',
+        summary: 'Timeouts prevent infinite waits. Retries with backoff and jitter recover from brief glitches without overloading struggling servers.',
+        sections: [
+          {
+            heading: 'Why You Need Timeouts and Backoff',
+            text: 'Networks drop packets and servers pause briefly. Without a timeout, threads hang forever. Without backoff and jitter, immediate retries double traffic and keep the server down.'
+          },
+          {
+            heading: 'Safe Retry Procedure',
+            steps: [
+              'Set explicit connect, per-try read, and total deadlines on every client.',
+              'Attach an Idempotency Key to every mutating write request.',
+              'Check if the failure is transient, such as HTTP 429, 502, 503, 504, or a network error.',
+              'Wait using Exponential Backoff with Full Jitter before the next attempt.',
+              'Stop retrying immediately if the error is permanent (HTTP 400, 401, 403, or 404).'
+            ]
+          },
+          {
+            heading: 'Core Safety Rules',
+            rules: [
+              'Never leave HTTP or RPC client timeouts at an infinite default.',
+              'Never retry a non-idempotent payment or order write without an Idempotency Key.',
+              'Respect the Retry-After header when a server returns HTTP 429 or 503.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Retry Amplification, Budgets, and Deadlines',
+        summary: 'Prevent self-inflicted retry storms during real outages. Use single-layer retries, Retry Budgets, and Deadline Propagation.',
+        sections: [
+          {
+            heading: 'Stopping Retry Storms',
+            rules: [
+              'Use Full Jitter (random between 0 and exponential cap) to spread retries evenly over time.',
+              'Retry at only one layer in a microservice chain to prevent exponential amplification (4 x 4 x 4 = 64x).',
+              'Enforce a 10% to 20% Retry Budget so a full outage cannot multiply fleet traffic.',
+              'Disable duplicate retries across SDKs, service mesh proxies, and API gateways.'
+            ]
+          },
+          {
+            heading: 'Deadline Propagation Procedure',
+            steps: [
+              'The edge gateway attaches a remaining deadline header to the incoming request.',
+              'Each downstream service reads the remaining deadline before starting work.',
+              'If the remaining time is zero or too small, the service aborts immediately.',
+              'Each service forwards the updated remaining deadline to its own downstream calls.'
+            ]
+          },
+          {
+            heading: 'Backpressure and Metastable Failures',
+            rules: [
+              'Use bounded queues and pull-based consumers so slow workers do not run out of memory.',
+              'Reject excess traffic with HTTP 429 or 503 before internal queues grow past client timeouts.',
+              'Shed load aggressively to exit a metastable failure loop where retries sustain overload.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Math Checklist',
+        summary: 'Show retry amplification math clearly. Explain idempotency, Full Jitter, Retry Budgets, and Deadline Propagation.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Specify connect timeout, per-try timeout, and overall request deadline.',
+              'State which error codes are retryable and require Idempotency Keys for writes.',
+              'Compute multi-hop amplification and assign retries to a single layer.',
+              'Add Full Jitter and a 10% to 20% fleet Retry Budget.',
+              'Propagate the remaining deadline across every RPC hop to stop zombie work.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the jitter rule: "Full Jitter prevents synchronized retry waves after a shared outage."',
+              'State the timeout rule: "Ensure caller total timeout exceeds callee timeout, or propagate deadlines."',
+              'State the goodput goal: "Optimize for useful responses before deadline, not raw CPU throughput."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Tail-Latency Hedging and Queueing Theory',
+        summary: 'Cut tail latency with budgeted Hedged Requests. Preserve goodput under extreme spikes with LIFO and CoDel queues.',
+        sections: [
+          {
+            heading: 'Hedged Requests for High Fan-Out Reads',
+            rules: [
+              'Send a duplicate read to a second replica if the first does not reply by p95 latency.',
+              'Cancel the slower request as soon as the first replica responds.',
+              'Use Hedged Requests only on idempotent reads and cap them with a 5% Hedge Budget.'
+            ]
+          },
+          {
+            heading: 'Adaptive LIFO and CoDel Under Overload',
+            rules: [
+              'Avoid large FIFO queues during overload because every request times out before processing.',
+              'Switch to LIFO ordering under saturation so fresh requests finish before their deadlines.',
+              'Use CoDel to drop queued items whose wait time exceeds a target limit such as 100 ms.'
+            ]
+          },
+          {
+            heading: 'When Not to Retry or Hedge',
+            rules: [
+              'Do not retry deterministic 4xx client errors or non-idempotent mutations.',
+              'Do not keep hedging when backend saturation is already above safe limits.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'unique-id-generation': {
@@ -2361,7 +2741,132 @@ class SnowflakeGenerator {
         correctIndex: 1,
         explanation: 'Instagram’s 64-bit ID packs `41 bits timestamp + 13 bits logical shard ID + 10 bits sequence`, allowing instant O(1) shard extraction via bitshifting.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Snowflake ID', definition: 'A 64-bit time-sortable integer combining a timestamp, machine ID, and sequence number.' },
+        { term: 'UUIDv4', definition: 'A 128-bit globally unique identifier built from 122 random bits.' },
+        { term: 'UUIDv7', definition: 'A 128-bit identifier combining a 48-bit millisecond timestamp with random bits.' },
+        { term: 'B-Tree Index', definition: 'A sorted database tree structure that performs best when new keys append sequentially.' },
+        { term: 'K-Sortable', definition: 'Roughly ordered by creation time within the bounds of server clock skew.' },
+        { term: 'Clock Regression', definition: 'A backward jump in wall-clock time caused by NTP sync or VM migration.' },
+        { term: 'Worker ID Lease', definition: 'A time-limited lock in etcd or ZooKeeper that grants a server a unique node number.' }
+      ],
+      pass1: {
+        title: 'Core Function of Distributed Unique IDs',
+        summary: 'Distributed systems need unique IDs without a central database bottleneck. Time-sortable IDs keep database writes fast.',
+        sections: [
+          {
+            heading: 'Why Single-Database Auto-Increment Fails',
+            text: 'One central sequence generator becomes a write bottleneck and single point of failure. Sequential IDs also expose business volume to competitors.'
+          },
+          {
+            heading: 'Twitter Snowflake Bit Layout Procedure',
+            steps: [
+              'Reserve 1 sign bit set to 0 so the 64-bit integer stays positive.',
+              'Pack 41 bits for milliseconds since a custom epoch (69.7 years lifespan).',
+              'Pack 10 bits for the unique machine or worker ID (up to 1,024 nodes).',
+              'Pack 12 bits for a local per-millisecond sequence counter (4,096 IDs per ms).',
+              'Combine all fields locally in nanoseconds with zero network calls.'
+            ]
+          },
+          {
+            heading: 'Core Database Rules',
+            rules: [
+              'Avoid random UUIDv4 as a clustered primary key in MySQL or Postgres.',
+              'Random keys cause B-Tree page splits, index bloat, and slow random disk I/O.',
+              'Use time-prefixed IDs such as Snowflake or UUIDv7 for sequential B-Tree inserts.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Clock Skew, Worker Leases, and JSON Safety',
+        summary: 'Protect Snowflake generators against backward clock jumps and duplicate worker IDs. Serialize 64-bit IDs safely for web clients.',
+        sections: [
+          {
+            heading: 'Handling Clock Regression Procedure',
+            steps: [
+              'Compare the current millisecond timestamp against the last used timestamp.',
+              'If the clock moved backward by 10 ms or less, wait until it catches up.',
+              'If the clock moved backward by more than 10 ms, refuse to mint IDs and alert on-call.',
+              'Use chrony clock slewing on servers to prevent sudden backward step jumps.'
+            ]
+          },
+          {
+            heading: 'Worker ID Management and Sequence Limits',
+            rules: [
+              'Assign 10-bit Worker IDs dynamically in Kubernetes using etcd or ZooKeeper TTL leases.',
+              'Enforce a cooldown period longer than max clock skew before reusing an expired lease.',
+              'If a node exhausts all 4,096 sequence numbers in one millisecond, wait for the next millisecond.',
+              'Always serialize 64-bit Snowflake IDs as strings in JSON because JavaScript Numbers lose precision above 53 bits.'
+            ]
+          },
+          {
+            heading: 'Comparing Alternative Designs',
+            rules: [
+              'Use UUIDv7 when you want B-Tree locality with zero Worker ID coordination.',
+              'Use Leaf-Segment DB batching when you need 64-bit numeric IDs with zero clock dependency.',
+              'Avoid multi-master auto-increment offsets because adding or removing database nodes breaks scaling.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Bit-Math Procedure',
+        summary: 'Recite the 64-bit Snowflake layout cleanly. Calculate lifespan and throughput, and explain clock skew and B-Tree tradeoffs.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Confirm requirements: 64-bit vs. 128-bit size, sortability, QPS, and privacy.',
+              'Draw the 64-bit Snowflake split: 1 sign + 41 timestamp + 10 worker + 12 sequence.',
+              'Calculate capacity: 4,096 IDs/ms per node equals 4.096 million IDs/sec per node.',
+              'Explain etcd/ZooKeeper Worker ID leases and backward clock-jump handling.',
+              'State that Snowflake IDs are K-sortable, not strictly ordered across servers.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the default pick: "Use UUIDv7 for most microservices to avoid Worker ID coordination."',
+              'State the density pick: "Use 64-bit Snowflake when billions of rows make index RAM critical."',
+              'State the NoSQL warning: "Do not use raw time prefixes as DynamoDB or HBase partition keys."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'HLCs, Shard Embedding, and Security Economics',
+        summary: 'Treat primary key format as a long-term schema decision. Balance index RAM savings against operational overhead and privacy.',
+        sections: [
+          {
+            heading: 'Advanced Ordering and Routing Patterns',
+            rules: [
+              'Use Hybrid Logical Clocks (physical time plus logical counter) when causal ordering matters.',
+              'Embed logical shard IDs inside 64-bit IDs (Instagram model) to route reads without a lookup table.',
+              'Use double-buffered segment allocation (Meituan Leaf) to survive brief allocator database outages.'
+            ]
+          },
+          {
+            heading: 'Index Economics and Privacy Controls',
+            rules: [
+              'At 10 billion rows and 5 indexes, 64-bit IDs save 400 GB of index RAM over 128-bit UUIDs.',
+              'Do not expose raw Snowflake IDs publicly if creation time or order volume is confidential.',
+              'Encode external public IDs with an opaque mapping or use UUIDv7 when volume privacy matters.'
+            ]
+          },
+          {
+            heading: 'When Not to Build a Custom Snowflake Service',
+            rules: [
+              'Do not operate a custom Snowflake cluster when standard UUIDv7 meets your latency and RAM budget.',
+              'Use random UUIDv4 for security tokens, idempotency keys, and hash-partitioned S3 keys.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'service-discovery': {
@@ -2937,7 +3442,132 @@ spec:
         correctIndex: 2,
         explanation: 'By default, every Envoy receives endpoints for every service in the cluster (O(N²)). Scoping egress dependencies with `Sidecar` CRDs and Delta xDS (or moving to Ambient/eBPF) cuts RAM and xDS churn by 80–90%.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Service Registry', definition: 'A live directory that stores the network addresses of healthy service instances.' },
+        { term: 'Readiness Probe', definition: 'A health check that controls whether a pod receives traffic without restarting it.' },
+        { term: 'Liveness Probe', definition: 'A health check that triggers a container restart when a process is deadlocked.' },
+        { term: 'Service Mesh', definition: 'An infrastructure layer that handles routing, mTLS, retries, and telemetry between services.' },
+        { term: 'Control Plane', definition: 'The management tier that tracks endpoints, issues certificates, and pushes routing rules.' },
+        { term: 'Data Plane', definition: 'The proxy layer (such as Envoy) that forwards live service-to-service traffic.' },
+        { term: 'xDS API', definition: 'The streaming protocol that pushes live endpoint and routing updates to proxies.' },
+        { term: 'mTLS', definition: 'Mutual TLS encryption where both client and server verify each other with certificates.' }
+      ],
+      pass1: {
+        title: 'Core Function of Service Discovery',
+        summary: 'Cloud servers start, stop, and change IP addresses constantly. Service discovery maintains a live list of healthy endpoints.',
+        sections: [
+          {
+            heading: 'Why Fixed IP Addresses Break',
+            text: 'Autoscaling, rolling deployments, and server crashes replace containers with new IP addresses every day. Services must locate peers by logical name instead of static IPs.'
+          },
+          {
+            heading: 'Basic Service Discovery Procedure',
+            steps: [
+              'A new service instance starts and registers its IP and port in the Service Registry.',
+              'The instance sends periodic heartbeats or passes active health checks.',
+              'If the instance fails health checks, the registry removes its IP from the active list.',
+              'A caller requests the service by logical name and routes to a healthy instance.'
+            ]
+          },
+          {
+            heading: 'Discovery Modes and Probe Rules',
+            rules: [
+              'In Server-Side Discovery, a load balancer or virtual IP looks up healthy backends.',
+              'In Client-Side Discovery, the caller caches healthy IPs locally and picks a backend directly.',
+              'Use Readiness Probes to remove warming or draining pods from traffic.',
+              'Never check downstream databases inside a Liveness Probe because a DB blip restarts all API pods.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Registries, Graceful Shutdown, and L7 Meshes',
+        summary: 'Select CP or AP registries by failure tradeoff. Prevent deploy errors with drain delays and fix gRPC pinning with L7 balancing.',
+        sections: [
+          {
+            heading: 'CP vs. AP Registries and Zero-Downtime Deploys',
+            rules: [
+              'CP registries (etcd, ZooKeeper, Consul) enforce strong consistency for locks and cluster state.',
+              'AP registries (Netflix Eureka) prioritize availability and use Self-Preservation Mode during partitions.',
+              'On pod shutdown, fail Readiness immediately and wait 5 to 15 seconds in a preStop hook before exiting.'
+            ]
+          },
+          {
+            heading: 'Service Mesh Traffic Flow Procedure',
+            steps: [
+              'The Control Plane watches registry updates and streams xDS configs to Envoy sidecars.',
+              'The application sends a plain request to a logical service name.',
+              'The local Envoy sidecar intercepts the call and upgrades it to zero-trust mTLS.',
+              'Envoy selects a healthy pod with L7 Least-Request balancing and forwards the request.',
+              'If the Control Plane crashes, Envoy keeps routing traffic using its cached xDS snapshot.'
+            ]
+          },
+          {
+            heading: 'L7 Balancing for gRPC and HTTP/2',
+            rules: [
+              'L4 load balancers balance TCP connections, which pins multiplexed gRPC streams to old pods.',
+              'Use L7 proxies (Envoy) or client-side gRPC balancing to distribute individual RPCs evenly.',
+              'Do not rely only on plain DNS because long TTL caches send traffic to dead pods.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Checklist',
+        summary: 'Address health probes, rolling deploys, gRPC load balancing, and cross-AZ costs in microservice discovery interviews.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Choose Server-Side Discovery, Client-Side Discovery, or a Service Mesh based on fleet size.',
+              'Separate Readiness Probes from Liveness Probes and add a preStop drain delay.',
+              'Use L7 load balancing for HTTP/2 and gRPC services to avoid connection pinning.',
+              'Separate Control Plane from Data Plane so routing survives control-plane outages.',
+              'Enable Zone-Aware Locality Routing to keep traffic inside the same Availability Zone.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the CAP choice: "Slightly stale IPs with client retries beat a total CP discovery outage."',
+              'State the mesh tax: "Sidecars add 1 to 3 ms latency and 50 to 150 MB RAM per pod."',
+              'State the AZ cost: "Locality routing cuts cross-AZ transfer bills by over 90%."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'xDS Scale Limits, Sidecarless Meshes, and Gossip',
+        summary: 'Prevent O(N²) control-plane storms at thousands of pods. Adopt scoped xDS, eBPF sidecarless meshes, or SWIM gossip.',
+        sections: [
+          {
+            heading: 'Scaling the Control Plane and Reducing RAM',
+            rules: [
+              'Scope each service’s visible dependencies with Sidecar resources so Envoy caches only needed endpoints.',
+              'Use Delta xDS and push debouncing to send incremental diffs instead of full cluster snapshots.',
+              'Adopt sidecarless eBPF meshes (Cilium or Istio Ambient) or proxyless gRPC to cut memory overhead.'
+            ]
+          },
+          {
+            heading: 'Decentralized Membership and Locality',
+            rules: [
+              'Use SWIM Gossip with indirect probing for peer-to-peer databases with no central registry.',
+              'Prefer same-AZ healthy endpoints first and fail over to other AZs only when local capacity degrades.'
+            ]
+          },
+          {
+            heading: 'When Not to Deploy a Service Mesh',
+            rules: [
+              'Do not adopt a Service Mesh for a small single-language fleet of 5 to 10 services.',
+              'Start with Kubernetes Services and a shared RPC library until polyglot mTLS or L7 routing is required.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'observability': {
@@ -3511,6 +4141,131 @@ function logEvent(level, msg, fields = {}) {
         correctIndex: 1,
         explanation: 'Telemetry must NEVER be on the synchronous critical path of user requests. Always buffer asynchronously in a bounded ring buffer that drops telemetry under backpressure so logging outages cannot take down production.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Metric', definition: 'A numeric measurement aggregated over time, such as error count or latency bucket.' },
+        { term: 'Structured Log', definition: 'A machine-readable JSON event record containing fields such as trace_id and error reason.' },
+        { term: 'Distributed Trace', definition: 'An end-to-end record of spans showing one request’s path and timing across services.' },
+        { term: 'Cardinality', definition: 'The number of unique label combinations stored as separate time series in a metrics database.' },
+        { term: 'Histogram', definition: 'A metric type that counts observations in latency buckets so percentiles can be merged across pods.' },
+        { term: 'SLO Error Budget', definition: 'The allowed fraction of failed requests over a window, equal to 1 minus the SLO.' },
+        { term: 'Tail-Based Sampling', definition: 'A tracing policy that waits until a trace finishes to keep 100% of errors and slow requests.' },
+        { term: 'Wide Event', definition: 'A single rich JSON log emitted per request with full user, build, and timing context.' }
+      ],
+      pass1: {
+        title: 'Core Function of the Three Pillars',
+        summary: 'Observability shows how distributed systems behave in production. Metrics show that a problem exists, traces show where, and logs show why.',
+        sections: [
+          {
+            heading: 'Why Distributed Systems Need Observability',
+            text: 'A single user action crosses many microservices, caches, and databases. Plain print statements cannot locate why 1% of requests are slow.'
+          },
+          {
+            heading: 'Basic Instrumentation Procedure',
+            steps: [
+              'Track the 4 Golden Signals: Latency (p50, p95, p99), Traffic, Errors, and Saturation.',
+              'Use RED (Rate, Errors, Duration) for services and USE (Utilization, Saturation, Errors) for hardware.',
+              'Emit Structured Logs in JSON format instead of plain text strings.',
+              'Propagate a W3C traceparent header across every HTTP and RPC hop.',
+              'Include the trace_id in every log line to link logs and traces.'
+            ]
+          },
+          {
+            heading: 'Core Measurement Rules',
+            rules: [
+              'Always measure latency with percentiles (p50, p95, p99), never only with averages.',
+              'Separate latency metrics for 2xx successes and 5xx errors so fast failures do not hide slowness.',
+              'Use OpenTelemetry SDKs to avoid vendor lock-in.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Cardinality Control, Trace Sampling, and SLO Alerts',
+        summary: 'Protect metric databases from cardinality explosions. Sample traces intelligently and page on-call only for SLO burn.',
+        sections: [
+          {
+            heading: 'Metric and Cardinality Rules',
+            rules: [
+              'Never average pre-computed p99 gauges across pods; export mergeable Histograms instead.',
+              'Never put unbounded values such as user_id, order_id, or raw URLs in Prometheus metric labels.',
+              'Use parameterized route templates (such as /orders/:id) in metric labels.',
+              'Place high-cardinality IDs in Structured Logs, Wide Events, and trace spans.'
+            ]
+          },
+          {
+            heading: 'SLO Burn-Rate Alerting Procedure',
+            steps: [
+              'Define a user-facing SLI (good requests divided by total requests) and a 30-day SLO.',
+              'Compute the monthly Error Budget (for example, 0.1% for a 99.9% SLO).',
+              'Evaluate error burn rate across both a short window (5 minutes) and a long window (1 hour).',
+              'Page on-call immediately for fast burn (14.4x) and create a ticket for slow burn (2x).'
+            ]
+          },
+          {
+            heading: 'Head-Based vs. Tail-Based Sampling',
+            rules: [
+              'Head-Based Sampling decides randomly at ingress (1%), which is cheap but misses 99% of rare errors.',
+              'Tail-Based Sampling buffers completed traces to keep 100% of errors and slow outliers plus 1% of healthy traces.',
+              'Use Prometheus Exemplars to jump directly from a p99 metric spike to a slow trace_id.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Telemetry Sizing Procedure',
+        summary: 'Design an OpenTelemetry pipeline with bounded costs. Calculate trace volume, collector RAM, and monthly error budgets.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Instrument services with OpenTelemetry for Metrics, Structured Logs, and Traces.',
+              'Route telemetry through an OTel Collector tier that batches, scrubs PII, and exports data.',
+              'Calculate raw trace volume: ingress RPS times spans per request times 500 bytes.',
+              'Size Tail-Sampling Collector RAM to hold 15 seconds of buffered spans with 3x overhead.',
+              'Replace noisy CPU pages with multi-window SLO burn-rate alerts.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the sampling tradeoff: "Tail-Based Sampling cuts storage 40x while keeping 100% of errors."',
+              'State the cardinality boundary: "Keep metric labels under 100 values; slice by user_id in logs."',
+              'State the alert rule: "Page on user-facing symptoms, not low-level causes like CPU > 80%."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Isolation, Wide Events, and Continuous Profiling',
+        summary: 'Ensure telemetry never crashes or blinds production. Debug unknown-unknowns with Wide Events and eBPF profiling.',
+        sections: [
+          {
+            heading: 'Pipeline Safety and Isolation',
+            rules: [
+              'Run the observability stack in an isolated cloud account so production outages do not blind on-call.',
+              'Use non-blocking, drop-on-full SDK ring buffers so a slow collector never stalls app threads.',
+              'Use a two-tier OTel Collector topology that consistently hashes trace_id to the same tail-sampling pod.'
+            ]
+          },
+          {
+            heading: 'High-Cardinality Slicing and Profiling',
+            rules: [
+              'Emit one Wide Event per request into columnar storage (such as ClickHouse) to slice by any dimension.',
+              'Run eBPF continuous profiling at low overhead (< 1% CPU) to locate production CPU and lock regressions.'
+            ]
+          },
+          {
+            heading: 'When Not to Log Everything',
+            rules: [
+              'Do not emit dozens of unstructured debug log lines per request at high QPS.',
+              'Do not store 100% of healthy traces when Tail-Based Sampling achieves full error visibility at 2.5% cost.'
+            ]
+          }
+        ]
+      }
+    }
   }
 };

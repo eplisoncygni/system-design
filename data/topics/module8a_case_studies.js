@@ -567,7 +567,127 @@ async function handleRedirect(req, res) {
         correctIndex: 1,
         explanation: 'Allowing each creation to get its own short code avoids a massive secondary index on 2 KB URLs and cleanly isolates ownership, TTLs, and campaign analytics.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Short Code', definition: 'A unique 7-character string that identifies one long URL.' },
+        { term: 'Base62', definition: 'An encoding alphabet that uses digits 0-9, lowercase a-z, and uppercase A-Z.' },
+        { term: 'HTTP 301', definition: 'A permanent redirect status code that browsers cache locally.' },
+        { term: 'HTTP 302', definition: 'A temporary redirect status code that makes browsers ask the server on each click.' },
+        { term: 'Range Allocator', definition: 'A coordinator that assigns non-overlapping numeric ID blocks to application servers.' },
+        { term: 'Bloom Filter', definition: 'A compact memory structure that rejects keys that do not exist.' },
+        { term: 'Edge KV', definition: 'A key-value store that runs on CDN servers near users.' }
+      ],
+      pass1: {
+        title: 'Core Function of a URL Shortener',
+        summary: 'A URL shortener maps long web addresses to short codes. It handles many more reads than writes.',
+        sections: [
+          {
+            heading: 'Why You Use a URL Shortener',
+            text: 'Long URLs break in messages and QR codes. A shortener creates a 7-character Base62 code. Base62 provides 3.5 trillion unique codes.'
+          },
+          {
+            heading: 'Basic Redirect Procedure',
+            steps: [
+              'The user clicks the short link in a browser.',
+              'The redirect service checks the cache for the short code.',
+              'If the code exists in the cache, the service reads the long URL.',
+              'If the code is missing, the service reads the database and fills the cache.',
+              'The service returns an HTTP 302 response with the Location header.',
+              'The browser opens the long URL.'
+            ]
+          },
+          {
+            heading: 'Core Redirect Rules',
+            rules: [
+              'Use Base62 instead of Base64 to avoid special URL characters.',
+              'Use HTTP 301 to save server load when analytics are not needed.',
+              'Use HTTP 302 when you need click counts and fast link revocation.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'ID Generation, Caching, and Click Analytics',
+        summary: 'Prevent write bottlenecks with disjoint ID ranges. Keep redirects fast by moving analytics off the read path.',
+        sections: [
+          {
+            heading: 'ID Generation Strategy',
+            rules: [
+              'Use a Range Allocator to give each server a block of 1 million IDs.',
+              'Increment the local counter in RAM to avoid database locks on writes.',
+              'Shuffle each integer with a bijective Feistel cipher before Base62 encoding.',
+              'Do not use plain auto-increment IDs because scrapers can guess sequential links.'
+            ]
+          },
+          {
+            heading: 'Safe Write and Analytics Procedure',
+            steps: [
+              'The server takes the next ID from its local memory block.',
+              'The server encodes the shuffled ID into a 7-character Base62 string.',
+              'The server writes the short code and long URL to the key-value store.',
+              'On each redirect, the server sends a click event to Kafka asynchronously.',
+              'Stream workers aggregate click counts and write totals to an analytics store.'
+            ]
+          },
+          {
+            heading: 'Abuse and Cache Protection',
+            rules: [
+              'Place a Bloom Filter or short-TTL 404 cache in front of the database.',
+              'Check the expiration timestamp on read and return HTTP 410 for expired links.',
+              'Do not update SQL click counters synchronously during a redirect.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Procedure',
+        summary: 'Calculate QPS, 5-year storage, and cache RAM early. Explain ID uniqueness, redirect codes, and analytics separation.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Define POST /api/v1/urls and GET /{shortCode} as the core API.',
+              'Calculate write QPS and read QPS using a 100:1 read-to-write ratio.',
+              'Compute 5-year storage from daily new URLs and average 500-byte records.',
+              'Size Redis RAM for the top 20% active daily links with replication headroom.',
+              'Show how Range Allocation removes collisions and how Kafka decouples analytics.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the redirect choice: "We use HTTP 302 to keep click tracking and instant revocation."',
+              'State the deduplication choice: "We give each user a distinct short code for isolated analytics."',
+              'State the storage choice: "We use a key-value store because lookups use only the primary key."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Global Multi-Region Scale and Trust Controls',
+        summary: 'URL mappings are write-once data. Use that property to run active-active regions and edge redirects safely.',
+        sections: [
+          {
+            heading: 'Multi-Region and Viral Hot Keys',
+            rules: [
+              'Assign disjoint ID ranges per region so regions create unique codes without coordination.',
+              'Replicate immutable mappings across regions with asynchronous global tables.',
+              'Serve viral links from CDN Edge KV and a 5-second local L1 server cache.'
+            ]
+          },
+          {
+            heading: 'Security and Quarantine Controls',
+            rules: [
+              'Scan new URLs asynchronously for phishing and sync blocked codes to edge servers.',
+              'Keep edge cache TTLs short (30 to 60 seconds) so security can disable bad links fast.',
+              'Do not reuse expired custom aliases immediately because attackers can hijack old links.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'case-news-feed': {
@@ -1134,7 +1254,124 @@ async function loadHybridFeed(userId, cursor, limit = 20) {
         correctIndex: 1,
         explanation: 'Ranked feeds reorder posts dynamically, so a compact per-user seen-set (Bloom Filter or session impression list) filters out already-viewed post IDs before returning the next batch.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Home Timeline', definition: 'A sorted list of recent post IDs from accounts that one user follows.' },
+        { term: 'Fan-out-on-Write', definition: 'The process of pushing a new post ID into every follower timeline at write time.' },
+        { term: 'Fan-out-on-Read', definition: 'The process of reading recent posts from followed accounts when a user opens the feed.' },
+        { term: 'Hydration', definition: 'The step that replaces post IDs with full post text, media, and author data.' },
+        { term: 'Cursor Pagination', definition: 'A paging method that fetches items older than the last seen post ID.' },
+        { term: 'Snowflake ID', definition: 'A unique 64-bit integer ID that sorts posts in creation time order.' },
+        { term: 'Seen Filter', definition: 'A compact per-user set that removes already viewed posts from ranked feeds.' }
+      ],
+      pass1: {
+        title: 'Core Function of a News Feed',
+        summary: 'A news feed shows recent posts from followed accounts. Pre-built timelines make feed reads fast.',
+        sections: [
+          {
+            heading: 'Why SQL Joins Fail at Scale',
+            text: 'Joining follows and posts on every page load scans too many rows. The system pre-builds a personal timeline list for each active user.'
+          },
+          {
+            heading: 'Basic Feed Read Procedure',
+            steps: [
+              'The client sends GET /api/v1/feed with a cursor and page limit.',
+              'The feed service reads 20 post IDs from the user Redis timeline.',
+              'The feed service fetches full post objects from the shared post cache.',
+              'The feed service returns the posts and the next cursor to the client.'
+            ]
+          },
+          {
+            heading: 'Core Data Rules',
+            rules: [
+              'Store only 8-byte post IDs in each Redis timeline, never full post bodies.',
+              'Use Cursor Pagination instead of OFFSET to prevent skipped or duplicate posts.',
+              'Use Snowflake IDs so post IDs sort by creation time automatically.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Hybrid Fan-Out and Production Controls',
+        summary: 'Combine push and pull to handle normal users and celebrities. Evict inactive timelines to save RAM.',
+        sections: [
+          {
+            heading: 'Fan-Out Strategy Selection',
+            rules: [
+              'Use Fan-out-on-Write for normal accounts so reads take one Redis call.',
+              'Skip Fan-out-on-Write for celebrity accounts with huge follower counts.',
+              'On read, pull recent celebrity posts and merge them with the pre-built timeline.'
+            ]
+          },
+          {
+            heading: 'Post Publish Procedure',
+            steps: [
+              'The post service writes the new post to durable storage.',
+              'The post service publishes a PostCreated event to Kafka.',
+              'Fan-out workers check the author follower count.',
+              'For normal authors, workers push the post ID into active follower timelines.',
+              'For celebrity authors, workers write the post ID to the celebrity cache only.'
+            ]
+          },
+          {
+            heading: 'Memory and Privacy Rules',
+            rules: [
+              'Cap each cached timeline at 800 post IDs and skip users inactive for 30 days.',
+              'Filter deleted posts and blocked authors during hydration instead of scanning all timelines.',
+              'Rebuild an evicted user timeline on demand when that user returns.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Procedure',
+        summary: 'Explain the skew between average users and celebrities. Size fan-out write QPS and timeline RAM clearly.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'State the core APIs for creating a post and reading a cursor-paged feed.',
+              'Calculate post write QPS and multiply by average followers for fan-out QPS.',
+              'Calculate timeline cache RAM using active users and post ID list size.',
+              'Draw the async Kafka fan-out pipeline and the read-time celebrity merge.',
+              'Explain late-bound filtering for deletes, blocks, and muted accounts.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the hybrid boundary: "Accounts above 100,000 followers use read-time pull."',
+              'State the memory tradeoff: "We cache only 7-day active users to cut Redis RAM by 5x."',
+              'State the consistency tradeoff: "Followers see new posts within a few seconds via async fan-out."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'ML Ranking and Multi-Region Feed Architecture',
+        summary: 'Large feeds rank candidates with machine learning models. Control tail latency, cross-region reads, and ranking cost.',
+        sections: [
+          {
+            heading: 'Multi-Stage Ranking Pipeline',
+            rules: [
+              'Retrieve 500 to 1,000 candidate post IDs from in-network timelines and out-of-network indexes.',
+              'Run a fast lightweight model to reduce candidates to 100 items.',
+              'Score the top 100 items with a heavy ranking model and apply diversity rules.'
+            ]
+          },
+          {
+            heading: 'Freshness, Seen State, and Cost Control',
+            rules: [
+              'Use a per-user Seen Filter so ranked feeds do not repeat viewed posts.',
+              'Fall back to reverse-chronological timelines if the ML ranking service times out.',
+              'Do not run heavy ranking for every scroll request; cache ranked pages for short sessions.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'case-chat-system': {
@@ -1677,7 +1914,125 @@ CREATE TABLE messages (
         correctIndex: 1,
         explanation: 'With E2EE, servers only see opaque ciphertext — so search must happen on-device, and multi-device delivery requires encrypting keys for each recipient device (e.g., via PreKey bundles and Sender Keys).'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'WebSocket', definition: 'A persistent two-way network connection between a client and a chat gateway.' },
+        { term: 'Chat Gateway', definition: 'A stateful server that holds open WebSocket connections for online users.' },
+        { term: 'Session Registry', definition: 'A Redis store that maps each online user ID to a Chat Gateway.' },
+        { term: 'Snowflake ID', definition: 'A server-generated 64-bit message ID that orders messages in time sequence.' },
+        { term: 'Client Message ID', definition: 'A unique UUID created by the sender app to prevent duplicate sends.' },
+        { term: 'Presence', definition: 'The online or offline status of a user tracked with periodic heartbeats.' },
+        { term: 'E2EE', definition: 'End-to-end encryption where only sender and recipient devices hold decryption keys.' }
+      ],
+      pass1: {
+        title: 'Core Function of a Real-Time Chat System',
+        summary: 'A chat system delivers messages in milliseconds over open connections. It stores chat history for offline users.',
+        sections: [
+          {
+            heading: 'Why You Use WebSockets',
+            text: 'HTTP polling wastes bandwidth and adds delay. A WebSocket keeps one open line so the server pushes new messages immediately.'
+          },
+          {
+            heading: 'Basic 1-on-1 Message Procedure',
+            steps: [
+              'User A sends a message over a WebSocket to Gateway 1.',
+              'Gateway 1 writes the message to the database with a server Snowflake ID.',
+              'Gateway 1 checks the Session Registry to find User B.',
+              'If User B is online on Gateway 2, Gateway 1 forwards the message there.',
+              'Gateway 2 pushes the message to User B over User B WebSocket.',
+              'If User B is offline, the system sends a mobile push notification.'
+            ]
+          },
+          {
+            heading: 'Core Chat Rules',
+            rules: [
+              'Split the system into stateless HTTP APIs and stateful WebSocket Gateways.',
+              'Never trust the sender phone clock to order messages in a conversation.',
+              'Use Client Message IDs so network retries do not create duplicate messages.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Storage, Group Fan-Out, and Presence Scaling',
+        summary: 'Partition message history by channel and time. Choose group delivery patterns based on group size.',
+        sections: [
+          {
+            heading: 'Storage and Ordering Design',
+            rules: [
+              'Store messages in Cassandra or ScyllaDB partitioned by (channel_id, time_bucket).',
+              'Sort messages inside each partition by Snowflake ID in descending order.',
+              'Track per-device sync cursors so users receive missed messages after reconnecting.'
+            ]
+          },
+          {
+            heading: 'Group Chat Delivery Rules',
+            rules: [
+              'For small groups (under 500 users), copy message pointers to each member inbox.',
+              'For large channels (10,000+ users), broadcast to online members over channel Pub/Sub.',
+              'Upload images and videos directly to S3 with pre-signed URLs, not over WebSockets.'
+            ]
+          },
+          {
+            heading: 'Scalable Presence Procedure',
+            steps: [
+              'Each online client sends a heartbeat every 30 seconds.',
+              'The presence service updates a Redis key with a 45-second TTL.',
+              'Wait 10 to 15 seconds after disconnect before marking a user offline.',
+              'Fetch friend status lazily when the user opens a chat list.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Procedure',
+        summary: 'Size the WebSocket fleet, message storage, and presence QPS first. Address ordering, retries, and media separately.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Estimate concurrent WebSocket connections and divide by 200,000 sockets per gateway.',
+              'Calculate daily message write QPS and annual storage with 3x replication.',
+              'Draw the Session Registry lookup and cross-gateway routing path.',
+              'Explain Sent, Delivered, and Read receipt state transitions.',
+              'Separate small-group fan-out from mega-channel Pub/Sub delivery.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the ordering rule: "We use per-channel Snowflake IDs because device clocks drift."',
+              'State the presence tradeoff: "Lazy status pull avoids broadcast storms when users reconnect."',
+              'State the media rule: "Only small metadata URLs travel through WebSocket gateways."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Gateway Drains, E2EE, and Multi-Region Routing',
+        summary: 'Operating stateful gateways requires controlled restarts and safe encryption boundaries. Protect servers from reconnect storms.',
+        sections: [
+          {
+            heading: 'Graceful Gateway Deployment',
+            rules: [
+              'Never kill a gateway with 200,000 live sockets at once during a deploy.',
+              'Send a reconnect hint with random jitter so clients drain smoothly over minutes.',
+              'Coalesce read receipts and typing events on large channels to cap fan-out load.'
+            ]
+          },
+          {
+            heading: 'End-to-End Encryption Tradeoffs',
+            rules: [
+              'Under E2EE, servers store opaque ciphertext and cannot run server-side full-text search.',
+              'Encrypt messages per recipient device using Signal PreKey bundles and Sender Keys.',
+              'Do not enable E2EE for compliance-audited workplace chats that require server search.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'case-rate-limiter': {
@@ -2225,7 +2580,124 @@ return { allowed, math.floor(tokens) }`,
         correctIndex: 1,
         explanation: 'Edge-local counters with async delta sync keep critical-path latency near 0 ms while bounding global quota overshoot to a brief sync window.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Rate Limiter', definition: 'A control layer that caps how many requests a client sends in a time window.' },
+        { term: 'Token Bucket', definition: 'An algorithm that refills tokens at a steady rate and allows short bursts.' },
+        { term: 'Sliding Window Counter', definition: 'An algorithm that blends current and previous window counts to smooth bursts.' },
+        { term: 'HTTP 429', definition: 'The Too Many Requests status code returned when a client exceeds its quota.' },
+        { term: 'Lua Script', definition: 'A small script that executes atomically inside one Redis server call.' },
+        { term: 'Fail-Open', definition: 'A policy that allows traffic through when the rate limiter backend fails.' },
+        { term: 'Fail-Closed', definition: 'A policy that rejects traffic when the rate limiter backend fails.' }
+      ],
+      pass1: {
+        title: 'Core Function of a Rate Limiter',
+        summary: 'A rate limiter protects APIs from abuse and overload. It runs at the API gateway before backend services.',
+        sections: [
+          {
+            heading: 'Why You Use a Rate Limiter',
+            text: 'Unchecked bots and retry storms exhaust backend CPU and database connections. A rate limiter drops excess traffic early and returns HTTP 429.'
+          },
+          {
+            heading: 'Basic Request Check Procedure',
+            steps: [
+              'The API gateway receives an incoming request.',
+              'The gateway extracts the client key, such as user ID or IP address.',
+              'The gateway checks the remaining quota for that key.',
+              'If quota remains, the gateway forwards the request to the backend.',
+              'If quota is zero, the gateway returns HTTP 429 with Retry-After headers.'
+            ]
+          },
+          {
+            heading: 'Core Algorithm Rules',
+            rules: [
+              'Use Token Bucket when you want steady limits plus controlled short bursts.',
+              'Use Sliding Window Counter to avoid double-traffic spikes at window boundaries.',
+              'Always return X-RateLimit-Remaining and Retry-After headers to guide clients.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Distributed State, Atomicity, and Failure Modes',
+        summary: 'Share counters across gateways in Redis. Execute check-and-decrement atomically and define failure behavior per endpoint.',
+        sections: [
+          {
+            heading: 'Atomic Redis Execution Procedure',
+            steps: [
+              'The gateway loads rate-limit rules from a fast local rule cache.',
+              'The gateway calls a single Redis Lua script using EVALSHA.',
+              'The Lua script refills tokens based on elapsed server time.',
+              'The Lua script deducts one token if available and sets a key TTL.',
+              'The script returns allow or reject in one network round trip.'
+            ]
+          },
+          {
+            heading: 'Production Reliability Rules',
+            rules: [
+              'Do not run separate Redis GET and SET calls because concurrent requests cause races.',
+              'Use Fail-Open for general read APIs so a Redis outage does not break the site.',
+              'Use Fail-Closed for login, OTP, and payment endpoints to block brute-force attacks.'
+            ]
+          },
+          {
+            heading: 'Hot-Key DDoS Protection',
+            rules: [
+              'Cache active blocked keys in gateway local RAM for 1 to 2 seconds.',
+              'Drop repeated DDoS requests locally so one abusive IP cannot overload a Redis shard.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Procedure',
+        summary: 'Prove that CPU and network throughput, not RAM, size the Redis cluster. Compare algorithms clearly.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Place the rate limiter in the API gateway tier.',
+              'Select Token Bucket or Sliding Window Counter and explain why Fixed Window spikes.',
+              'Calculate Redis RAM from active keys times 120 bytes per key.',
+              'Calculate Redis shard count by dividing peak QPS by 80,000 ops/sec per shard.',
+              'Define Fail-Open versus Fail-Closed policies and local blocked-key caching.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the atomicity choice: "We use Redis Lua scripts instead of MULTI/EXEC for one-RTT atomicity."',
+              'State the bottleneck: "10M keys need only 4 GB RAM, so QPS determines shard count."',
+              'State the failure policy: "Public reads fail open; auth and billing fail closed."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Global Edge Quotas and Adaptive Load Shedding',
+        summary: 'Avoid cross-continent Redis calls on every request. Combine local batching with adaptive backend protection.',
+        sections: [
+          {
+            heading: 'Multi-Region Quota Control',
+            rules: [
+              'Keep edge-local counters in RAM for sub-millisecond allow or deny decisions.',
+              'Sync counter deltas across regions asynchronously every few hundred milliseconds.',
+              'Accept tiny temporary quota overshoot instead of paying 150 ms cross-region latency.'
+            ]
+          },
+          {
+            heading: 'Adaptive Load Shedding and Limits',
+            rules: [
+              'Pair static client quotas with adaptive concurrency limits based on backend p99 latency.',
+              'Shed low-priority traffic first when downstream services approach saturation.',
+              'Do not use a central rate limiter for internal health checks or emergency admin routes.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'case-notification-system': {
@@ -2780,7 +3252,118 @@ async function processSmsJob(job) {
         correctIndex: 1,
         explanation: 'Pacing bulk campaigns smooths the resulting wave of user taps so backend APIs and databases absorb the traffic spike gracefully.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Priority Queue', definition: 'A dedicated message queue that isolates urgent alerts from bulk promotions.' },
+        { term: 'Idempotency Key', definition: 'A unique request ID that prevents sending the same notification twice.' },
+        { term: 'DLQ (Dead-Letter Queue)', definition: 'A holding queue for messages that fail after all retry attempts.' },
+        { term: 'Frequency Cap', definition: 'A rule that limits how many promotional alerts one user receives per day.' },
+        { term: 'Provider Adapter', definition: 'A service wrapper that connects to one external vendor such as APNs or Twilio.' },
+        { term: 'Webhook', definition: 'An HTTP callback from a vendor that reports final delivery or bounce status.' },
+        { term: 'Quiet Hours', definition: 'A user time window during which non-urgent notifications pause.' }
+      ],
+      pass1: {
+        title: 'Core Function of a Notification System',
+        summary: 'A notification system sends Push, SMS, and Email alerts through external vendors. It separates urgent alerts from promotions.',
+        sections: [
+          {
+            heading: 'Why You Decouple Notification Delivery',
+            text: 'External vendors like APNs, FCM, Twilio, and SendGrid can slow down or fail. Message queues protect core application services from vendor delays.'
+          },
+          {
+            heading: 'Basic Delivery Procedure',
+            steps: [
+              'An upstream service sends a notification event with an Idempotency Key.',
+              'The router checks user preferences, Quiet Hours, and Frequency Caps.',
+              'The router places the event into a channel and priority queue.',
+              'A channel worker renders the template with user variables.',
+              'The Provider Adapter sends the formatted message to the external vendor.'
+            ]
+          },
+          {
+            heading: 'Core Isolation Rules',
+            rules: [
+              'Separate P0 security OTPs from P2 marketing campaigns using distinct queues.',
+              'Never call SMS or email vendor APIs synchronously inside a user checkout request.',
+              'Check user opt-out settings before every non-mandatory send.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Reliability, Vendor Failover, and Feedback Loops',
+        summary: 'Prevent duplicate sends, retry only transient errors, and switch vendors automatically when one degrades.',
+        sections: [
+          {
+            heading: 'Deduplication and Retry Procedure',
+            steps: [
+              'The worker checks Redis for the event Idempotency Key.',
+              'If the key exists, the worker drops the duplicate event immediately.',
+              'On HTTP 429 or 5xx errors, the worker retries with exponential backoff and jitter.',
+              'On permanent 4xx errors such as invalid tokens, the worker stops retrying.',
+              'After maximum retries, the worker moves the event to the DLQ for inspection.'
+            ]
+          },
+          {
+            heading: 'Vendor Resilience Rules',
+            rules: [
+              'Treat HTTP 200 from Twilio or SendGrid as accepted, not delivered.',
+              'Ingest provider Webhooks to track real delivery, bounces, and invalid device tokens.',
+              'Apply outbound rate limits per vendor to stay inside provider quotas.',
+              'Route traffic to a backup SMS or email vendor when circuit breakers trip.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Procedure',
+        summary: 'Show priority queue isolation, idempotency, and vendor failure handling. Highlight SMS cost math as a key signal.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Calculate average and 10x burst throughput across Push, Email, and SMS.',
+              'Size async worker pools per priority tier (P0, P1, P2).',
+              'Size Redis RAM for user preferences and 24-hour deduplication keys.',
+              'Draw priority-isolated queues, Provider Adapters, DLQs, and Webhook consumers.',
+              'Calculate daily SMS spend to justify Push-first fallback.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the delivery guarantee: "We enforce at-least-once queueing with Redis deduplication."',
+              'State the queue isolation: "A 10M marketing blast never delays a P0 login OTP."',
+              'State the retry rule: "We retry 5xx with jitter and immediately discard invalid tokens."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Bulk Campaign Pacing and Cost Control',
+        summary: 'At billion-message scale, a notification blast can overload your own APIs and burn millions on SMS.',
+        sections: [
+          {
+            heading: 'Click-Storm and Campaign Pacing',
+            rules: [
+              'Pace large marketing campaigns in staggered batches instead of sending all at once.',
+              'Smooth outbound push rates so returning users do not overload backend APIs.',
+              'Suppress mobile pushes when the user is already active on desktop or web.'
+            ]
+          },
+          {
+            heading: 'Cost and Fraud Economics',
+            rules: [
+              'Try free Push notifications first and fall back to paid SMS only for critical alerts.',
+              'Guard OTP endpoints with rate limits and fraud checks to stop SMS pumping attacks.',
+              'Do not build custom push infrastructure; always integrate with APNs and FCM.'
+            ]
+          }
+        ]
+      }
+    }
   },
 
   'case-autocomplete': {
@@ -3343,6 +3926,123 @@ async function getSuggestions(prefix, region) {
         correctIndex: 1,
         explanation: 'When the entire compressed index fits comfortably in a single machine’s RAM (6 GB), horizontal replication is far simpler, faster (zero scatter-gather), and more fault-tolerant than prefix sharding.'
       }
-    ]
+    ],
+
+    ste100: {
+      definedTerms: [
+        { term: 'Trie', definition: 'A tree data structure that stores words by shared character prefixes.' },
+        { term: 'Top-K Cache', definition: 'A pre-sorted list of the top 5 or 10 queries stored inside each Trie node.' },
+        { term: 'Radix Tree', definition: 'A compressed Trie that merges single-child character chains into one edge.' },
+        { term: 'FST', definition: 'A Finite State Transducer that compresses both shared prefixes and shared suffixes.' },
+        { term: 'Debouncing', definition: 'A client delay of 100 to 150 milliseconds that skips intermediate keystrokes.' },
+        { term: 'Trending Overlay', definition: 'A small real-time index that injects breaking queries into static suggestions.' },
+        { term: 'Blocklist', definition: 'A live filter that removes unsafe or offensive suggestions before display.' }
+      ],
+      pass1: {
+        title: 'Core Function of Search Autocomplete',
+        summary: 'Autocomplete returns top query suggestions as a user types. Pre-computed Trie nodes answer requests in milliseconds.',
+        sections: [
+          {
+            heading: 'Why SQL LIKE Queries Fail',
+            text: 'Running SQL LIKE queries on every keystroke scans disk indexes and overloads databases. An in-memory Trie with cached Top-K lists responds in under 5 milliseconds.'
+          },
+          {
+            heading: 'Basic Suggestion Procedure',
+            steps: [
+              'The user types characters into the search box.',
+              'The client waits 100 milliseconds using Debouncing before sending a request.',
+              'The autocomplete server walks the Trie along the typed prefix characters.',
+              'The server reads the pre-computed Top-5 list stored on that node.',
+              'The server returns the 5 suggestions in O(prefix length) time.'
+            ]
+          },
+          {
+            heading: 'Core Data Rules',
+            rules: [
+              'Store pre-sorted Top-K suggestions directly on each Trie node for O(1) lookup.',
+              'Limit indexed prefix depth to 50 characters to bound memory usage.',
+              'Cache short 1-character to 3-character prefixes in CDN and browser memory.'
+            ]
+          }
+        ]
+      },
+      pass2: {
+        title: 'Offline Rebuilds, Compression, and Trending Queries',
+        summary: 'Separate read traffic from offline Trie rebuilds. Add a small streaming overlay for breaking news.',
+        sections: [
+          {
+            heading: 'Offline Build Procedure',
+            steps: [
+              'Log completed searches asynchronously and sample high-volume streams.',
+              'Aggregate query frequencies hourly or daily with time-decay weights.',
+              'Build a new immutable Radix Tree or FST snapshot offline.',
+              'Verify the snapshot and swap it into read servers with zero downtime.'
+            ]
+          },
+          {
+            heading: 'Memory and Sharding Rules',
+            rules: [
+              'Do not update live Trie nodes on every search because write locks hurt read latency.',
+              'Compress the index with a Radix Tree or FST to fit 100M queries in 5 to 8 GB RAM.',
+              'If sharding is required, shard by query volume density, not 26 equal A-Z letters.'
+            ]
+          },
+          {
+            heading: 'Freshness and Safety Rules',
+            rules: [
+              'Feed breaking spikes from Kafka and Flink into a small Trending Overlay.',
+              'Merge static Trie results with Trending Overlay items at query time.',
+              'Apply a real-time Blocklist filter before returning suggestions to users.'
+            ]
+          }
+        ]
+      },
+      pass3: {
+        title: 'Interview Design and Sizing Procedure',
+        summary: 'Calculate keystroke QPS after debouncing and check if the compressed Trie fits on one server before sharding.',
+        sections: [
+          {
+            heading: 'Whiteboard Checklist',
+            steps: [
+              'Calculate raw keystroke QPS and reduce it by 60% for client debouncing and caching.',
+              'Estimate compressed Trie RAM from unique queries times 50 to 80 bytes.',
+              'Explain why a 6 to 8 GB index replicates across stateless servers without sharding.',
+              'Draw the split between the fast read path and the offline snapshot pipeline.',
+              'Add the Trending Overlay and live Blocklist filter to the read path.'
+            ]
+          },
+          {
+            heading: 'Clear Tradeoff Statements',
+            rules: [
+              'State the freshness tradeoff: "Offline snapshots update hourly; Flink handles breaking spikes in minutes."',
+              'State the scaling choice: "We replicate an 8 GB FST across servers instead of sharding early."',
+              'State the prefix cache win: "Caching all 1-to-3 char prefixes uses under 4 MB and absorbs 40% of load."'
+            ]
+          }
+        ]
+      },
+      pass4: {
+        title: 'Personalization, Geo-Awareness, and Typo Tolerance',
+        summary: 'Advanced typeahead adapts to user history, location, and spelling errors while keeping p99 latency under 50 milliseconds.',
+        sections: [
+          {
+            heading: 'Context-Aware Suggestions',
+            rules: [
+              'Store a tiny per-user recent-search list in Redis and boost matching prefixes at query time.',
+              'Maintain regional Trie shards or geo-weighted scores for local queries.',
+              'Normalize Unicode, case, and whitespace consistently on both build and read paths.'
+            ]
+          },
+          {
+            heading: 'Typo Tolerance and Scope Limits',
+            rules: [
+              'Use a bounded Levenshtein automaton (edit distance 1 or 2) only when exact prefix matches are empty.',
+              'Do not run heavy spell correction on 1-character or 2-character prefixes.',
+              'Keep total read-path budget under 50 milliseconds so suggestions feel instant.'
+            ]
+          }
+        ]
+      }
+    }
   }
 };
